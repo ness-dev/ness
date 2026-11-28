@@ -1,5 +1,4 @@
 import { execFile, spawn } from 'child_process'
-import { BRANCH_COMMITS_CAP } from '../shared/review-selection'
 import { promisify } from 'util'
 import { basename, join, resolve, relative, isAbsolute } from 'path'
 import {
@@ -20,6 +19,7 @@ import { cachedGitRead } from './git-poll-cache'
 import { runGitRead, type GitPriority } from './git-limiter'
 import type { Worktree } from '../shared/state/worktrees'
 import { destOf } from '../shared/git-paths'
+import { BRANCH_COMMITS_CAP } from '../shared/review-selection'
 
 const execFileAsync = promisify(execFile)
 
