@@ -263,6 +263,27 @@ describe('PanesFSM.restoreFromConfig', () => {
     expect(leaf.activeTabId).toBe('review-1')
   })
 
+  it('persists a review tab’s new commit selection', () => {
+    const store = new Store()
+    const persist = vi.fn()
+    const fsm = new PanesFSM(store, {
+      persist,
+      getRepoRootForWorktree: () => undefined,
+      getLatestClaudeSessionId: async () => null
+    })
+    const wtPath = '/wt/review-select'
+    seedLeaf(store, wtPath, {
+      type: 'leaf',
+      id: 'pane-1',
+      tabs: [{ id: 'review-1', type: 'review', label: 'Review' }],
+      activeTabId: 'review-1'
+    })
+    fsm.setReviewSelection(wtPath, 'review-1', 'abc', 'abc')
+    expect(persist).toHaveBeenCalledTimes(1)
+    const saved = persist.mock.calls[0][0][wtPath] as PaneLeaf
+    expect(saved.tabs[0]).toMatchObject({ reviewFromCommit: 'abc', reviewToCommit: 'abc' })
+  })
+
   it('restores a worktree whose only tabs are viewers without adding an agent tab', async () => {
     const { fsm, store } = buildFSM()
     const wtPath = '/wt/restore-viewers'

@@ -62,12 +62,12 @@ function fullyPopulatedTab(): TerminalTab {
     mode: 'awake',
     initialPrompt: 'kick off',
     teleportSessionId: 'teleport-1',
-    filePath: 'persisted',
+    filePath: 'a.ts',
     staged: true,
     branchDiff: true,
-    commitHash: 'persisted',
-    reviewFromCommit: 'persisted',
-    reviewToCommit: 'persisted'
+    commitHash: 'abc123',
+    reviewFromCommit: 'abc',
+    reviewToCommit: 'def'
   }
 }
 

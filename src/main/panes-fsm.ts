@@ -824,7 +824,7 @@ export class PanesFSM {
   }
 
   /** Update the commit range a review tab is showing. Called by the
-   *  in-view commit picker. Persists nothing (review tabs are ephemeral). */
+   *  in-view commit picker. */
   setReviewSelection(
     wtPath: string,
     tabId: string,
@@ -835,6 +835,7 @@ export class PanesFSM {
       type: 'terminals/reviewSelectionChanged',
       payload: { worktreePath: wtPath, tabId, fromCommit, toCommit }
     })
+    this.opts.persist(this.buildPersistPayload())
   }
 
   reorderTabs(
