@@ -32,6 +32,7 @@ export function ReviewPane({
 }: ReviewPaneProps): JSX.Element {
   const backend = useBackend()
   const [commits, setCommits] = useState<BranchCommit[]>([])
+  const [commitsLoaded, setCommitsLoaded] = useState(false)
   const [files, setFiles] = useState<ChangedFile[]>([])
   const [selectedFile, setSelectedFile] = useState<string | null>(null)
   const [reviewedFiles, setReviewedFiles] = useState<Set<string>>(new Set())
@@ -63,7 +64,9 @@ export function ReviewPane({
     backend
       .getBranchCommits(worktreePath)
       .then((res) => {
-        if (!cancelled) setCommits(res)
+        if (cancelled) return
+        setCommits(res)
+        setCommitsLoaded(true)
       })
       .catch(() => {
         if (!cancelled) setCommits([])
@@ -74,6 +77,16 @@ export function ReviewPane({
   }, [worktreePath, backend])
 
   useEffect(() => loadCommits(), [loadCommits])
+
+  // The selection is persisted, so it can name commits a rebase or amend
+  // removed while Ness was closed. Fall back to the whole branch rather
+  // than showing an empty file list the picker can't explain.
+  useEffect(() => {
+    if (!commitsLoaded || isWholeBranch) return
+    const onBranch = (h: string | undefined): boolean => !h || commits.some((c) => c.hash === h)
+    if (onBranch(fromCommit) && onBranch(toCommit)) return
+    void backend.panesSetReviewSelection(worktreePath, tabId, undefined, undefined)
+  }, [commitsLoaded, commits, isWholeBranch, fromCommit, toCommit, backend, worktreePath, tabId])
 
   // Refetch on opening Reviews so the timeline shows commits that landed
   // while the pane was open.
