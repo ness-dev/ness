@@ -12,6 +12,7 @@ import { ReviewTimeline } from './ReviewTimeline'
 import { ReviewStatusIcon } from './ReviewStatusIcon'
 import { formatReviewComments } from '../../shared/review-format'
 import { setReviewProgress, clearReviewProgress, reviewedCount } from '../review-progress'
+import { isReviewSelectionStale } from '../../shared/review-selection'
 
 interface ReviewPaneProps {
   tabId: string
@@ -80,13 +81,17 @@ export function ReviewPane({
 
   // The selection is persisted, so it can name commits a rebase or amend
   // removed while Ness was closed. Fall back to the whole branch rather
-  // than showing an empty file list the picker can't explain.
+  // than showing an empty file list the picker can't explain. Checked once
+  // per mount, against the selection restored with the tab: a later
+  // selection (from another client, or after commits landed) may be newer
+  // than this pane's loaded commit list.
+  const staleCheckedRef = useRef(false)
   useEffect(() => {
-    if (!commitsLoaded || isWholeBranch) return
-    const onBranch = (h: string | undefined): boolean => !h || commits.some((c) => c.hash === h)
-    if (onBranch(fromCommit) && onBranch(toCommit)) return
+    if (staleCheckedRef.current || !commitsLoaded) return
+    staleCheckedRef.current = true
+    if (!isReviewSelectionStale(commits, fromCommit, toCommit)) return
     void backend.panesSetReviewSelection(worktreePath, tabId, undefined, undefined)
-  }, [commitsLoaded, commits, isWholeBranch, fromCommit, toCommit, backend, worktreePath, tabId])
+  }, [commitsLoaded, commits, fromCommit, toCommit, backend, worktreePath, tabId])
 
   // Refetch on opening Reviews so the timeline shows commits that landed
   // while the pane was open.

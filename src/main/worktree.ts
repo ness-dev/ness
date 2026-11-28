@@ -1,4 +1,5 @@
 import { execFile, spawn } from 'child_process'
+import { BRANCH_COMMITS_CAP } from '../shared/review-selection'
 import { promisify } from 'util'
 import { basename, join, resolve, relative, isAbsolute } from 'path'
 import {
@@ -576,7 +577,7 @@ async function getBranchCommitsImpl(worktreePath: string): Promise<BranchCommit[
             'log',
             `${base}..HEAD`,
             `--pretty=${BRANCH_COMMIT_PRETTY_FORMAT}`,
-            '--max-count=200'
+            `--max-count=${BRANCH_COMMITS_CAP}`
           ],
           { cwd: worktreePath }
         ),
