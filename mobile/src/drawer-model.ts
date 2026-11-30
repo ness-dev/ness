@@ -1,8 +1,7 @@
 // Pure pieces of the worktree drawer (components/Drawer.tsx): its width,
-// how a drag maps to progress, where a release settles, and whether the ☰
-// shows its attention badge. The 'worklet' ones run on the UI thread inside
-// the pan gesture's callbacks; they're plain functions to tests.
-import type { PtyStatus, TerminalTab } from '../../src/shared/state/terminals'
+// how a drag maps to progress and where a release settles. The 'worklet'
+// ones run on the UI thread inside the pan gesture's callbacks; they're
+// plain functions to tests.
 
 /** Touches must start this close to the left edge to open the drawer, so
  *  horizontal scrolls in the terminal, viewers and tables never do. */
@@ -34,20 +33,4 @@ export function settlesOpen(progress: number, velocityX: number): boolean {
   'worklet'
   if (Math.abs(velocityX) >= FLICK_VELOCITY) return velocityX > 0
   return progress >= 0.5
-}
-
-/** The ☰ badge: does any worktree other than the one on screen need
- *  approval? The picker's red dot is the same rule — a worktree's rolled-up
- *  status is 'needs-approval' as soon as any one of its tabs is
- *  (worktree-list-model's aggregate). */
-export function othersNeedApproval(
-  tabsByWorktree: Record<string, readonly TerminalTab[]>,
-  statuses: Record<string, PtyStatus | undefined>,
-  activePath: string | null
-): boolean {
-  for (const path in tabsByWorktree) {
-    if (path === activePath) continue
-    for (const tab of tabsByWorktree[path]) if (statuses[tab.id] === 'needs-approval') return true
-  }
-  return false
 }

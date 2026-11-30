@@ -7,12 +7,13 @@
 // the picker is a left drawer over this screen (components/Drawer.tsx),
 // opened by the header's ☰ or a swipe in from the left edge.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Keyboard, Linking, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native'
+import { AppState as RNAppState, Keyboard, Linking, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native'
 import { Redirect, router } from 'expo-router'
 import { Loader2, Menu, PanelRightOpen, Plus } from 'lucide-react-native'
 import { TabKindIcon } from '../components/TabKindIcon'
 import { nestedTabA11yLabel } from '../picker-tabs'
 import { supportsChat } from '../../../src/shared/agent-registry'
+import { buildInboxModelFromMerged, prEventFor, type InboxItem } from '../../../src/renderer/inbox-model'
 import { makeTerminalId } from '../../../src/shared/terminal-id'
 import type { PtyStatus, TerminalTab } from '../../../src/shared/state/terminals'
 import { haptic } from '../haptics'
@@ -27,7 +28,6 @@ import { AgentIcon } from '../components/AgentIcon'
 import { ChatView } from '../components/ChatView'
 import { WorktreePicker } from '../components/WorktreePicker'
 import { Drawer, useFocusOnOpen } from '../components/Drawer'
-import { othersNeedApproval } from '../drawer-model'
 import { Spin } from '../components/Spin'
 import { Connecting } from '../components/Connecting'
 import { Empty } from '../components/Empty'
@@ -113,6 +113,49 @@ export function WorktreeScreen({ wtPath, tabParam }: { wtPath: string; tabParam?
     return () => clearTimeout(t)
   }, [selectedTabId, tabs.length])
 
+  // Inbox: the same model the desktop sidebar builds, over the fleet's
+  // merged maps, so every host's tabs are in one list.
+  const inboxModel = useMemo(() => buildInboxModelFromMerged(merged), [merged])
+  const needsYou = inboxModel.needsYou.length
+  const handleOpenInboxItem = useCallback(
+    (item: InboxItem) => {
+      haptic.select()
+      setPickerOpen(false)
+      if (item.tabId) rememberTab(item.worktreePath, item.tabId)
+      if (item.prFingerprint) {
+        void fleet.client(merged.pathBackendId[item.worktreePath])?.api.markInboxPrSeen(item.worktreePath, item.prFingerprint)
+      }
+      if (item.worktreePath !== wtPath) router.replace(worktreeHref(item.worktreePath))
+    },
+    [fleet, merged.pathBackendId, wtPath]
+  )
+
+  // Looking at a tab reads it, as on the desktop — but only while the app
+  // is in the foreground and the picker isn't covering it. Re-runs when the
+  // shown tab's turn ends while you watch, and when the app comes back.
+  const [appActive, setAppActive] = useState(RNAppState.currentState === 'active')
+  useEffect(() => {
+    const sub = RNAppState.addEventListener('change', (st) => setAppActive(st === 'active'))
+    return () => sub.remove()
+  }, [])
+  const shownTurnEndedAt = selectedTabId ? (merged.inboxTurns[selectedTabId]?.endedAt ?? 0) : 0
+  const shownSeenAt = selectedTabId ? (merged.inboxSeenAt[selectedTabId] ?? 0) : 0
+  useEffect(() => {
+    if (!appActive || pickerOpen || !activeWorktree || !client || !selectedTabId) return
+    if (shownTurnEndedAt <= shownSeenAt) return
+    void client.api.markInboxSeen(activeWorktree.path, selectedTabId)
+  }, [appActive, pickerOpen, activeWorktree, client, selectedTabId, shownTurnEndedAt, shownSeenAt])
+  const shownPrFingerprint = activeWorktree
+    ? (prEventFor(merged.prStatuses[activeWorktree.path], !!merged.mergedPaths[activeWorktree.path])?.fingerprint ?? null)
+    : null
+  const shownPrSeen = activeWorktree ? merged.inboxPrSeen[activeWorktree.path] : undefined
+  useEffect(() => {
+    if (!appActive || pickerOpen || !activeWorktree || !client || !shownPrFingerprint) return
+    // undefined: unseeded, or a server without the inbox channel — skip.
+    if (shownPrSeen === undefined || shownPrSeen === shownPrFingerprint) return
+    void client.api.markInboxPrSeen(activeWorktree.path, shownPrFingerprint)
+  }, [appActive, pickerOpen, activeWorktree, client, shownPrFingerprint, shownPrSeen])
+
   // Switching worktrees replaces the route: there's no "back" to the
   // previous worktree, same as the web's picker.
   const handleSelectWorktree = useCallback(
@@ -194,12 +237,6 @@ export function WorktreeScreen({ wtPath, tabParam }: { wtPath: string; tabParam?
     [activeWorktree, client]
   )
 
-  // The ☰ badge: another worktree is waiting on an approval.
-  const attention = useMemo(
-    () => othersNeedApproval(merged.tabsByWorktree, merged.statuses, activeWorktree?.path ?? null),
-    [merged.tabsByWorktree, merged.statuses, activeWorktree?.path]
-  )
-
   if (!activeWorktree && (allSnapshotted || waitedEnough) && worktrees.length > 0) return <Redirect href="/" />
 
   const label = activeWorktree
@@ -220,6 +257,8 @@ export function WorktreeScreen({ wtPath, tabParam }: { wtPath: string; tabParam?
           merged={merged}
           activeWorktreeId={activeWorktree?.path ?? null}
           activeTabId={selectedTabId}
+          inboxModel={inboxModel}
+          onOpenInboxItem={handleOpenInboxItem}
           onSelect={handleSelectWorktree}
           onSelectTab={handlePickTab}
           titleRef={pickerFocus.ref}
@@ -244,14 +283,14 @@ export function WorktreeScreen({ wtPath, tabParam }: { wtPath: string; tabParam?
           }}
           style={({ pressed }) => [s.pickerBtn, (pickerOpen || pressed) && { backgroundColor: c.surface }]}
           accessibilityRole="button"
-          accessibilityLabel={
-            activeWorktree ? `Worktrees. ${repoName}, ${label}${attention ? '. Another worktree needs approval' : ''}` : 'Worktrees'
-          }
+          accessibilityLabel={`Worktrees${activeWorktree ? `. ${repoName}, ${label}` : ''}${needsYou > 0 ? `. ${needsYou} in inbox` : ''}`}
           accessibilityState={{ expanded: pickerOpen }}
         >
           <View>
             <Menu color={c.muted} size={16} />
-            {attention && <View style={s.badge} />}
+            {/* Something in the Inbox needs you — tells you to open the
+                drawer without opening it. */}
+            {needsYou > 0 && <View style={s.inboxDot} />}
           </View>
           {activeWorktree ? (
             <>
@@ -508,6 +547,7 @@ function NonRunnablePlaceholder({ tab }: { tab: TerminalTab }) {
 }
 
 const s = themed(() => StyleSheet.create({
+  inboxDot: { position: 'absolute', top: -5, right: -4, width: 7, height: 7, borderRadius: 4, backgroundColor: c.accent, borderWidth: 1, borderColor: c.panel },
   // 45 = 44pt tap height + the 1px bottom border.
   header: { height: 45, flexDirection: 'row', borderBottomWidth: 1, borderColor: c.border, backgroundColor: c.panel },
   pickerBtn: {
@@ -525,7 +565,6 @@ const s = themed(() => StyleSheet.create({
   tabActive: { borderColor: c.muted, backgroundColor: c.app },
   tabText: { color: c.dim, fontSize: fs.xs, maxWidth: 140 },
   dot: { width: 6, height: 6, borderRadius: 3 },
-  badge: { position: 'absolute', top: -2, right: -3, width: 7, height: 7, borderRadius: 4, backgroundColor: c.danger, borderWidth: 1, borderColor: c.panel },
   detailsBtn: { width: 44, alignItems: 'center', justifyContent: 'center', borderLeftWidth: 1, borderColor: c.border },
   addBtn: { flexDirection: 'row', alignItems: 'center', gap: 2, paddingHorizontal: 12, minWidth: 44, justifyContent: 'center' },
   empty: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, paddingHorizontal: 24 },
