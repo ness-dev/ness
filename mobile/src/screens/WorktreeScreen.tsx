@@ -212,6 +212,8 @@ export function WorktreeScreen({ wtPath, tabParam }: { wtPath: string; tabParam?
       open={pickerOpen}
       onOpenChange={setPickerOpen}
       onOpened={pickerFocus.focus}
+      // The tabs drawn in a WebView; 45 = the header's height.
+      edgeGuardTop={selectedTab && WEBVIEW_TABS.has(selectedTab.type) ? 45 : undefined}
       renderDrawer={() => (
         <WorktreePicker
           fleet={fleet}
@@ -425,6 +427,8 @@ export function WorktreeScreen({ wtPath, tabParam }: { wtPath: string; tabParam?
     </Drawer>
   )
 }
+
+const WEBVIEW_TABS = new Set<TerminalTab['type']>(['agent', 'shell', 'file', 'diff', 'review'])
 
 function TabChip({
   client,

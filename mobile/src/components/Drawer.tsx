@@ -15,7 +15,7 @@
 // drag — until a close animation finishes.
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { AccessibilityInfo, Keyboard, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native'
-import { GestureDetector, usePanGesture } from 'react-native-gesture-handler'
+import { GestureDetector, usePanGesture, type PanGestureActiveEvent } from 'react-native-gesture-handler'
 import Animated, { ReduceMotion, useAnimatedStyle, useReducedMotion, useSharedValue, withSpring, withTiming } from 'react-native-reanimated'
 import { scheduleOnRN } from 'react-native-worklets'
 import { ACTIVE_OFFSET, EDGE_WIDTH, FAIL_OFFSET_Y, dragProgress, drawerWidth, settlesOpen } from '../drawer-model'
@@ -29,6 +29,7 @@ export function Drawer({
   onOpenChange,
   onOpened,
   renderDrawer,
+  edgeGuardTop,
   children
 }: {
   open: boolean
@@ -36,6 +37,12 @@ export function Drawer({
   /** After the open animation lands — where focus moves into the drawer. */
   onOpened?: () => void
   renderDrawer: () => ReactNode
+  /** Over a WebView (terminal, viewers), WebKit's touch handling claims an
+   *  edge touch before the pan's hitSlop can, so the edge swipe never opens
+   *  the drawer. Set this (the y the WebView starts at) to lay a real
+   *  EDGE_WIDTH strip over the left edge from there down instead; it takes
+   *  the taps in that strip too, like iOS's own edge gestures. */
+  edgeGuardTop?: number
   children: ReactNode
 }) {
   const width = drawerWidth(useWindowDimensions().width)
@@ -89,26 +96,41 @@ export function Drawer({
     Keyboard.dismiss()
   }, [])
 
+  // Shared by both pans. Named worklets, not a spread object: the worklets
+  // Babel plugin only accepts inline or referenced callbacks in hook configs.
+  const onActivate = () => {
+    'worklet'
+    dragStart.value = progress.value
+    if (target.value === 0) scheduleOnRN(beginDrag)
+  }
+  const onUpdate = (e: PanGestureActiveEvent) => {
+    'worklet'
+    progress.value = dragProgress(dragStart.value, e.translationX, width)
+  }
+  const onDeactivate = (e: PanGestureActiveEvent) => {
+    'worklet'
+    const toOpen = settlesOpen(progress.value, e.velocityX)
+    animateTo(toOpen ? 1 : 0, e.velocityX)
+    scheduleOnRN(onOpenChange, toOpen)
+  }
   const pan = usePanGesture({
-    // Closed: only the left edge strip. Open: anywhere.
+    // Closed: only the left edge strip. Open: anywhere. With the edge
+    // guard up, the guard's own pan opens it instead.
+    enabled: open || edgeGuardTop === undefined,
     hitSlop: open ? undefined : { left: 0, width: EDGE_WIDTH },
     activeOffsetX: open ? -ACTIVE_OFFSET : ACTIVE_OFFSET,
     failOffsetY: [-FAIL_OFFSET_Y, FAIL_OFFSET_Y],
-    onActivate: () => {
-      'worklet'
-      dragStart.value = progress.value
-      if (target.value === 0) scheduleOnRN(beginDrag)
-    },
-    onUpdate: (e) => {
-      'worklet'
-      progress.value = dragProgress(dragStart.value, e.translationX, width)
-    },
-    onDeactivate: (e) => {
-      'worklet'
-      const toOpen = settlesOpen(progress.value, e.velocityX)
-      animateTo(toOpen ? 1 : 0, e.velocityX)
-      scheduleOnRN(onOpenChange, toOpen)
-    }
+    onActivate,
+    onUpdate,
+    onDeactivate
+  })
+  const guardPan = usePanGesture({
+    enabled: !open && edgeGuardTop !== undefined,
+    activeOffsetX: ACTIVE_OFFSET,
+    failOffsetY: [-FAIL_OFFSET_Y, FAIL_OFFSET_Y],
+    onActivate,
+    onUpdate,
+    onDeactivate
   })
 
   const drawerStyle = useAnimatedStyle(() =>
@@ -122,6 +144,11 @@ export function Drawer({
     <GestureDetector gesture={pan}>
       <View style={{ flex: 1 }}>
         {children}
+        {edgeGuardTop !== undefined && !open && (
+          <GestureDetector gesture={guardPan}>
+            <View style={[s.guard, { top: edgeGuardTop }]} />
+          </GestureDetector>
+        )}
         {mounted && (
           <>
             <Animated.View style={[StyleSheet.absoluteFill, s.scrim, scrimStyle]}>
@@ -155,6 +182,7 @@ export function useFocusOnOpen() {
 }
 
 const s = themed(() => StyleSheet.create({
+  guard: { position: 'absolute', left: 0, bottom: 0, width: EDGE_WIDTH, zIndex: 59 },
   scrim: { backgroundColor: '#000', zIndex: 60 },
   drawer: {
     position: 'absolute',
