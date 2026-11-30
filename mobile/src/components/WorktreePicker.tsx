@@ -8,7 +8,7 @@
 // One addition over the web picker: with more than one backend enabled,
 // rows show the desktop sidebar's origin badge (Server icon + host label),
 // which the web's single-backend picker never needs.
-import { memo, useEffect, useRef, useState, type ReactNode } from 'react'
+import { memo, useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react'
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native'
 import {
   AlarmClock,
@@ -34,7 +34,7 @@ import {
   X
 } from 'lucide-react-native'
 import type { MergedWorktreeData } from '../../../src/renderer/merge-backend-states'
-import type { WorktreeListGroupModel, WorktreeRepoSectionModel, WorktreeRowModel } from '../../../src/renderer/worktree-list-model'
+import type { WorktreeListGroupModel, WorktreeListModel, WorktreeRepoSectionModel, WorktreeRowModel } from '../../../src/renderer/worktree-list-model'
 import { repoLabelFor } from '../../../src/renderer/worktree-list-model'
 import { detachedLikeTooltip, prIconStyle, type DisplayStatus } from '../../../src/renderer/worktree-row-style'
 import { formatPendingTool } from '../../../src/renderer/pending-tool'
@@ -52,6 +52,11 @@ import { Pulse, Spin } from './Spin'
 import { ReviewStatusGlyph } from '../review/ReviewStatusIcon'
 import { reviewIconSpec, worktreeReviewStatus } from '../review/review-model'
 import { projectRowA11y, projectTap } from '../picker-selection'
+import { nestedTabA11yLabel, nestedTabStatus, showsNestedTabs, visibleTabEntries } from '../picker-tabs'
+import { useNess, type NessClient } from '../ness'
+import { TabKindIcon } from './TabKindIcon'
+import { worktreeTabEntries } from '../../../src/renderer/worktree-tab-entries'
+import type { TerminalTab } from '../../../src/shared/state/terminals'
 import { Connecting } from './Connecting'
 import { InboxList } from './InboxList'
 import type { InboxItem, InboxModel } from '../../../src/renderer/inbox-model'
@@ -114,30 +119,41 @@ interface Ctx {
   onSelect: (path: string) => void
   /** First tap on a project focuses (expands) it; a second opens main. */
   onProjectPress: (section: WorktreeRepoSectionModel, homePath: string) => void
+  /** The picker's list model, for showsNestedTabs. */
+  model: WorktreeListModel
+  activeTabId: string | null
+  onSelectTab: (path: string, tabId: string) => void
 }
 
 export function WorktreePicker({
   fleet,
   merged,
   activeWorktreeId,
+  activeTabId,
   onSelect,
-  onClose,
+  onSelectTab,
   onOpenBackends,
   onOpenSettings,
   inboxModel,
-  activeTabId,
-  onOpenInboxItem
+  onOpenInboxItem,
+  titleRef
 }: {
   fleet: Fleet
   merged: MergedWorktreeData
   activeWorktreeId: string | null
-  inboxModel: InboxModel
+  /** The active worktree's selected tab, highlighted among nested tabs
+   *  and in the inbox. */
   activeTabId: string | null
+  inboxModel: InboxModel
   onOpenInboxItem: (item: InboxItem) => void
   onSelect: (path: string) => void
-  onClose: () => void
+  /** Open `path` with `tabId` selected. Must be stable: nested tab rows
+   *  are memoised on it. */
+  onSelectTab: (path: string, tabId: string) => void
   onOpenBackends: () => void
   onOpenSettings: () => void
+  /** The WORKTREES title, which takes VoiceOver focus when the drawer opens. */
+  titleRef?: Ref<React.ComponentRef<typeof Text>>
 }) {
   const collapse = useCollapse()
   // The worktree whose project is expanded. Starts at the active one; a tap
@@ -172,14 +188,20 @@ export function WorktreePicker({
       const tap = projectTap(section, homePath)
       if (tap.kind === 'open') onSelect(tap.path)
       else setFocusPath(tap.path)
-    }
+    },
+    model,
+    activeTabId,
+    onSelectTab
   }
 
   return (
-    <View style={s.sheet} accessibilityViewIsModal>
+    // Modal for VoiceOver via the drawer around it (components/Drawer.tsx).
+    <View style={s.sheet}>
       <View style={s.head}>
         <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-          <Text style={s.headTitle}>{view === 'inbox' ? 'INBOX' : 'WORKTREES'}</Text>
+          <Text ref={titleRef} style={s.headTitle} accessibilityRole="header" accessibilityLabel={view === 'inbox' ? 'Inbox' : 'Worktrees'}>
+            {view === 'inbox' ? 'INBOX' : 'WORKTREES'}
+          </Text>
           {!ctx.multiBackend && fleet.getClients().some((cl) => cl.demo) && <DemoBadge />}
         </View>
         {/* Same affordance as the desktop header: a quiet inbox icon, a
@@ -212,9 +234,6 @@ export function WorktreePicker({
         </IconBtn>
         <IconBtn label="Settings" onPress={onOpenSettings}>
           <Settings color={c.dim} size={16} />
-        </IconBtn>
-        <IconBtn label="Close" onPress={onClose}>
-          <X color={c.dim} size={16} />
         </IconBtn>
       </View>
       <ScrollView contentContainerStyle={{ paddingVertical: 6, paddingBottom: 40 }} stickyHeaderIndices={undefined} keyboardShouldPersistTaps="handled">
@@ -258,6 +277,7 @@ function Section({ section, ctx, showRepoLabels }: { section: WorktreeRepoSectio
               pinnedOpen={section.pinnedOpen}
               onTogglePinned={() => ctx.collapse.togglePinnedOpen(section.scope)}
             />
+            {!section.collapsed && <RowTabs row={home} ctx={ctx} />}
           </Block>
         ) : (
           <BareRepoHeader section={section} onPress={() => ctx.collapse.togglePinnedOpen(section.scope)} />
@@ -267,6 +287,7 @@ function Section({ section, ctx, showRepoLabels }: { section: WorktreeRepoSectio
           {section.homes.map((h) => (
             <Block key={h.path} active={ctx.activeWorktreeId === h.path} context={false}>
               <ProjectRow row={h} ctx={ctx} section={section} name={repoLabelFor(h.worktree.repoRoot)} repoRoot={h.worktree.repoRoot} />
+              <RowTabs row={h} ctx={ctx} />
             </Block>
           ))}
         </View>
@@ -277,6 +298,7 @@ function Section({ section, ctx, showRepoLabels }: { section: WorktreeRepoSectio
             section.homes.slice(1).map((h) => (
               <Block key={h.path} active={ctx.activeWorktreeId === h.path}>
                 <Row row={h} ctx={ctx} />
+                <RowTabs row={h} ctx={ctx} />
               </Block>
             ))}
           {section.pending.map((p) => (
@@ -302,6 +324,7 @@ function Section({ section, ctx, showRepoLabels }: { section: WorktreeRepoSectio
                     {g.rows.map((r) => (
                       <Block key={r.path} active={ctx.activeWorktreeId === r.path}>
                         <Row row={r} ctx={ctx} />
+                        <RowTabs row={r} ctx={ctx} />
                       </Block>
                     ))}
                     {g.phantomPRs.map((pr) => (
@@ -326,6 +349,7 @@ function Group({ group, scope, ctx, showRepoLabels }: { group: WorktreeListGroup
           {group.rows.map((r) => (
             <Block key={r.path} active={ctx.activeWorktreeId === r.path}>
               <Row row={r} ctx={ctx} />
+              <RowTabs row={r} ctx={ctx} />
             </Block>
           ))}
           {group.phantomPRs.map((pr) => (
@@ -769,6 +793,139 @@ function PhantomRow({ pr, showRepo }: { pr: AssignedPR; showRepo: boolean }) {
   )
 }
 
+// ── nested tabs (desktop WorktreeTabRows.tsx) ──────────────────────────
+
+/** Unpacks ctx into the stable props NestedTabs memoises on, so a picker
+ *  re-render (any state frame, streamed tokens included) doesn't reach the
+ *  tab rows. Which rows get tabs: showsNestedTabs (desktop 'selected'). */
+function RowTabs({ row, ctx }: { row: WorktreeRowModel; ctx: Ctx }) {
+  if (!showsNestedTabs(ctx.model, row, ctx.activeWorktreeId)) return null
+  const client = clientFor(ctx, row.path)
+  if (!client) return null
+  return (
+    <NestedTabs
+      client={client}
+      path={row.path}
+      activeTabId={ctx.activeWorktreeId === row.path ? ctx.activeTabId : null}
+      onSelectTab={ctx.onSelectTab}
+    />
+  )
+}
+
+const NestedTabs = memo(function NestedTabs({
+  client,
+  path,
+  activeTabId,
+  onSelectTab
+}: {
+  client: NessClient
+  path: string
+  activeTabId: string | null
+  onSelectTab: (path: string, tabId: string) => void
+}) {
+  // Per-worktree selector: the pane tree keeps its identity until this
+  // worktree's tabs change.
+  const tree = useNess(client, (st) => st.terminals.panes[path])
+  const entries = useMemo(() => worktreeTabEntries(tree), [tree])
+  const [showAll, setShowAll] = useState(false)
+  if (entries.length === 0) return null
+  const { shown, hidden } = showAll ? { shown: entries, hidden: 0 } : visibleTabEntries(entries, activeTabId)
+  return (
+    <View style={{ paddingBottom: 4 }}>
+      {shown.map(({ tab }) => (
+        <NestedTabRow key={tab.id} client={client} path={path} tab={tab} active={tab.id === activeTabId} onSelectTab={onSelectTab} />
+      ))}
+      {hidden > 0 && (
+        <Pressable
+          onPress={() => setShowAll(true)}
+          accessibilityRole="button"
+          accessibilityLabel={`${hidden} more ${hidden === 1 ? 'tab' : 'tabs'}`}
+          accessibilityHint="Lists the rest of this worktree's tabs"
+          style={({ pressed }) => [s.tabRow, pressed && { backgroundColor: c.panelRaised }]}
+        >
+          <MoreHorizontal color={c.faint} size={12} />
+          <Text style={s.faintXs}>{hidden} more</Text>
+        </Pressable>
+      )}
+    </View>
+  )
+})
+
+const NestedTabRow = memo(function NestedTabRow({
+  client,
+  path,
+  tab,
+  active,
+  onSelectTab
+}: {
+  client: NessClient
+  path: string
+  tab: TerminalTab
+  active: boolean
+  onSelectTab: (path: string, tabId: string) => void
+}) {
+  // Per-tab primitives: only this tab's own status changes re-render it.
+  const pty = useNess(client, (st) => st.terminals.statuses[tab.id])
+  const shellRunning = useNess(client, (st) => tab.type === 'shell' && !!st.terminals.shellActivity[tab.id]?.active)
+  const exited = useNess(client, (st) => tab.type === 'json-claude' && st.jsonClaude.sessions[tab.id]?.state === 'exited')
+  const status = nestedTabStatus(tab, pty, shellRunning, exited)
+  const title = tab.customLabel ?? tab.label
+  const asleep = tab.mode === 'asleep'
+  return (
+    <Pressable
+      onPress={() => onSelectTab(path, tab.id)}
+      accessibilityRole="button"
+      accessibilityLabel={nestedTabA11yLabel(tab, title, status)}
+      accessibilityHint="Opens this tab"
+      accessibilityState={{ selected: active }}
+      style={({ pressed }) => [s.tabRow, active && { backgroundColor: alpha(c.panelRaised, 0.8) }, pressed && !active && { backgroundColor: c.panelRaised }]}
+    >
+      <TabKindIcon tab={tab} client={client} worktreePath={path} />
+      <TabStatusMark status={status} />
+      <Text
+        style={[{ fontSize: fs.sm, color: active ? c.fgBright : c.muted, flexShrink: 1 }, asleep && { fontStyle: 'italic', color: c.dim }]}
+        numberOfLines={1}
+      >
+        {title}
+      </Text>
+    </Pressable>
+  )
+})
+
+/** Desktop TabStatus: spinners for work in progress, dots for waiting /
+ *  needs approval; plus a hollow dot for an exited chat and a moon for
+ *  asleep, which the desktop conveys elsewhere. */
+function TabStatusMark({ status }: { status: ReturnType<typeof nestedTabStatus> }) {
+  switch (status) {
+    case 'working':
+      return (
+        <Spin>
+          <Loader2 color={c.success} size={10} />
+        </Spin>
+      )
+    case 'running':
+      return (
+        <Spin>
+          <Loader2 color={c.fgBright} size={10} />
+        </Spin>
+      )
+    case 'waiting':
+      return <View style={[s.tabDot, { backgroundColor: c.warning }]} />
+    case 'needs-approval':
+      return (
+        <Pulse>
+          <View style={[s.tabDot, { backgroundColor: c.danger }]} />
+        </Pulse>
+      )
+    case 'exited':
+      return <View style={[s.tabDot, { borderWidth: 1, borderColor: c.danger }]} />
+    case 'asleep':
+      return <Moon color={c.faint} size={10} />
+    default:
+      return null
+  }
+}
+
 // ── action sheet (WorktreeActionSheet.tsx) ──────────────────────────────
 
 function ActionSheet({ sheet, onClose }: { sheet: { title: string; subtitle?: string; actions: Action[] } | null; onClose: () => void }) {
@@ -828,7 +985,7 @@ function IconBtn({ label, onPress, disabled, active, children }: { label: string
 }
 
 const s = themed(() => StyleSheet.create({
-  sheet: { ...(StyleSheet.absoluteFill as object), backgroundColor: c.app, zIndex: 30 },
+  sheet: { flex: 1, backgroundColor: c.app },
   head: { flexDirection: 'row', alignItems: 'center', paddingLeft: 12, paddingRight: 4, borderBottomWidth: 1, borderColor: c.border, backgroundColor: c.panel },
   headTitle: { color: c.dim, fontSize: fs.xs, fontWeight: '600', letterSpacing: 1.2 },
   icon44: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 4 },
@@ -840,6 +997,9 @@ const s = themed(() => StyleSheet.create({
   branchPill: { maxWidth: '50%', backgroundColor: c.surface, borderRadius: 3, paddingHorizontal: 4, fontSize: fs.xs, color: c.dim, fontFamily: mono },
   pendingTool: { color: c.danger, fontSize: fs.xs, fontFamily: mono, marginTop: 2 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 8, minHeight: 44, paddingVertical: 12 },
+  // Indented under the row's label, past its status dot; 44pt tall.
+  tabRow: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingLeft: 32, paddingRight: 8, minHeight: 44 },
+  tabDot: { width: 6, height: 6, borderRadius: 3 },
   rowLabel: { fontSize: fs.sm, fontWeight: '500', flexShrink: 1 },
   stale: { flexDirection: 'row', alignItems: 'center', gap: 3, paddingHorizontal: 6, paddingVertical: 2, borderRadius: 2, backgroundColor: alpha(c.warning, 0.15) },
   prPill: { flexShrink: 0, paddingHorizontal: 6, paddingVertical: 1, borderRadius: 999, backgroundColor: c.panel, borderWidth: 1, borderColor: c.borderStrong },

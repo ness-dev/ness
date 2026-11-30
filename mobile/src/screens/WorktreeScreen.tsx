@@ -4,11 +4,14 @@
 // on purpose — selection fallback, rising-edge wake, add-tab and
 // convert-menu behaviour mirror that file, so read the two side by side
 // when changing either. Which worktree is shown is the route (/w/[wt]);
-// the picker is an overlay on this screen, like the web's dropdown.
+// the picker is a left drawer over this screen (components/Drawer.tsx),
+// opened by the header's ☰ or a swipe in from the left edge.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AppState as RNAppState, Keyboard, Linking, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native'
 import { Redirect, router } from 'expo-router'
-import { ChevronDown, FileDiff, FileText, Globe, Loader2, PanelRightOpen, Plus, SquareTerminal } from 'lucide-react-native'
+import { Loader2, Menu, PanelRightOpen, Plus } from 'lucide-react-native'
+import { TabKindIcon } from '../components/TabKindIcon'
+import { nestedTabA11yLabel } from '../picker-tabs'
 import { supportsChat } from '../../../src/shared/agent-registry'
 import { buildInboxModelFromMerged, prEventFor, type InboxItem } from '../../../src/renderer/inbox-model'
 import { makeTerminalId } from '../../../src/shared/terminal-id'
@@ -24,13 +27,13 @@ import { STATUS_DOT, c, fs, themed } from '../theme'
 import { AgentIcon } from '../components/AgentIcon'
 import { ChatView } from '../components/ChatView'
 import { WorktreePicker } from '../components/WorktreePicker'
+import { Drawer, useFocusOnOpen } from '../components/Drawer'
 import { Spin } from '../components/Spin'
 import { Connecting } from '../components/Connecting'
 import { Empty } from '../components/Empty'
 import { TerminalView } from '../terminal/TerminalView'
 import { ViewerTab } from '../viewer/ViewerTab'
 import { ReviewTab } from '../review/ReviewTab'
-import { ReviewStatusIcon } from '../review/ReviewStatusIcon'
 import { useFollowOpenedReview } from '../viewer/open-tab'
 import { DemoBadge, DemoMenu } from '../demo/DemoUI'
 
@@ -39,6 +42,7 @@ export function WorktreeScreen({ wtPath, tabParam }: { wtPath: string; tabParam?
   const merged = useMerged(fleet)
   const worktrees = merged.flatWorktrees
   const [pickerOpen, setPickerOpen] = useState(false)
+  const pickerFocus = useFocusOnOpen()
   const [demoMenuOpen, setDemoMenuOpen] = useState(false)
   const [convertMenu, setConvertMenu] = useState<{ tab: TerminalTab; convertible: boolean; x: number; y: number } | null>(null)
   const windowWidth = useWindowDimensions().width
@@ -112,6 +116,7 @@ export function WorktreeScreen({ wtPath, tabParam }: { wtPath: string; tabParam?
   // Inbox: the same model the desktop sidebar builds, over the fleet's
   // merged maps, so every host's tabs are in one list.
   const inboxModel = useMemo(() => buildInboxModelFromMerged(merged), [merged])
+  const needsYou = inboxModel.needsYou.length
   const handleOpenInboxItem = useCallback(
     (item: InboxItem) => {
       haptic.select()
@@ -160,6 +165,16 @@ export function WorktreeScreen({ wtPath, tabParam }: { wtPath: string; tabParam?
       if (path !== wtPath) router.replace(worktreeHref(path))
     },
     [wtPath]
+  )
+
+  // A nested tab in the picker: remember it for its worktree first, so the
+  // worktree opens (or stays) on that tab.
+  const handlePickTab = useCallback(
+    (path: string, tabId: string) => {
+      rememberTab(path, tabId)
+      handleSelectWorktree(path)
+    },
+    [handleSelectWorktree]
   )
 
   const handleSelectTab = useCallback(
@@ -227,9 +242,39 @@ export function WorktreeScreen({ wtPath, tabParam }: { wtPath: string; tabParam?
   const label = activeWorktree
     ? merged.aliases[activeWorktree.path] ?? (activeWorktree.branch || activeWorktree.path.split('/').pop())
     : null
+  const repoName = activeWorktree?.repoRoot.split('/').pop()
 
   return (
-    <View style={{ flex: 1 }}>
+    <Drawer
+      open={pickerOpen}
+      onOpenChange={setPickerOpen}
+      onOpened={pickerFocus.focus}
+      // The tabs drawn in a WebView; the guard starts below the header.
+      edgeGuardTop={selectedTab && WEBVIEW_TABS.has(selectedTab.type) ? HEADER_HEIGHT : undefined}
+      renderDrawer={() => (
+        <WorktreePicker
+          fleet={fleet}
+          merged={merged}
+          activeWorktreeId={activeWorktree?.path ?? null}
+          activeTabId={selectedTabId}
+          inboxModel={inboxModel}
+          onOpenInboxItem={handleOpenInboxItem}
+          onSelect={handleSelectWorktree}
+          onSelectTab={handlePickTab}
+          titleRef={pickerFocus.ref}
+          // One overlay at a time: the drawer is accessibilityViewIsModal,
+          // so leaving it open under Backends hid Backends from VoiceOver.
+          onOpenBackends={() => {
+            setPickerOpen(false)
+            router.push('/backends')
+          }}
+          onOpenSettings={() => {
+            setPickerOpen(false)
+            router.push('/settings')
+          }}
+        />
+      )}
+    >
       <View style={s.header}>
         <Pressable
           onPress={() => {
@@ -238,14 +283,21 @@ export function WorktreeScreen({ wtPath, tabParam }: { wtPath: string; tabParam?
           }}
           style={({ pressed }) => [s.pickerBtn, (pickerOpen || pressed) && { backgroundColor: c.surface }]}
           accessibilityRole="button"
-          accessibilityLabel={inboxModel.needsYou.length > 0 ? `Switch worktree. ${inboxModel.needsYou.length} in inbox` : 'Switch worktree'}
+          accessibilityLabel={`Worktrees${activeWorktree ? `. ${repoName}, ${label}` : ''}${needsYou > 0 ? `. ${needsYou} in inbox` : ''}`}
+          accessibilityState={{ expanded: pickerOpen }}
         >
+          <View>
+            <Menu color={c.muted} size={16} />
+            {/* Something in the Inbox needs you — tells you to open the
+                drawer without opening it. */}
+            {needsYou > 0 && <View style={s.inboxDot} />}
+          </View>
           {activeWorktree ? (
             <>
               <View style={{ minWidth: 0, flexShrink: 1 }}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                   <Text style={[s.repoLabel, { flexShrink: 1 }]} numberOfLines={1}>
-                    {activeWorktree.repoRoot.split('/').pop()}
+                    {repoName}
                   </Text>
                   {client?.demo && (
                     <DemoBadge
@@ -260,12 +312,6 @@ export function WorktreeScreen({ wtPath, tabParam }: { wtPath: string; tabParam?
                 <Text style={s.branchLabel} numberOfLines={1}>
                   {label}
                 </Text>
-              </View>
-              <View>
-                <ChevronDown color={c.dim} size={14} style={{ transform: [{ rotate: pickerOpen ? '180deg' : '0deg' }] }} />
-                {/* Something in the Inbox needs you — tells you to open the
-                    picker without opening it. */}
-                {inboxModel.needsYou.length > 0 && <View style={s.inboxDot} />}
               </View>
             </>
           ) : (
@@ -407,28 +453,6 @@ export function WorktreeScreen({ wtPath, tabParam }: { wtPath: string; tabParam?
             </View>
           </Pressable>
         )}
-        {pickerOpen && (
-          <WorktreePicker
-            fleet={fleet}
-            merged={merged}
-            activeWorktreeId={activeWorktree?.path ?? null}
-            inboxModel={inboxModel}
-            activeTabId={selectedTabId}
-            onOpenInboxItem={handleOpenInboxItem}
-            onSelect={handleSelectWorktree}
-            onClose={() => setPickerOpen(false)}
-            // One overlay at a time: the picker is accessibilityViewIsModal,
-            // so leaving it open under Backends hid Backends from VoiceOver.
-            onOpenBackends={() => {
-              setPickerOpen(false)
-              router.push('/backends')
-            }}
-            onOpenSettings={() => {
-              setPickerOpen(false)
-              router.push('/settings')
-            }}
-          />
-        )}
         {demoMenuOpen && client?.demo && (
           <DemoMenu
             client={client}
@@ -439,9 +463,15 @@ export function WorktreeScreen({ wtPath, tabParam }: { wtPath: string; tabParam?
           />
         )}
       </View>
-    </View>
+    </Drawer>
   )
 }
+
+// 44pt tap height + the 1px bottom border. Also where the drawer's edge
+// guard starts.
+const HEADER_HEIGHT = 45
+
+const WEBVIEW_TABS = new Set<TerminalTab['type']>(['agent', 'shell', 'file', 'diff', 'review'])
 
 function TabChip({
   client,
@@ -475,6 +505,7 @@ function TabChip({
       onLayout={(e) => onLayout?.(e.nativeEvent.layout.x, e.nativeEvent.layout.width)}
       style={[s.tab, active && s.tabActive]}
       accessibilityRole="tab"
+      accessibilityLabel={nestedTabA11yLabel(tab, tab.customLabel ?? tab.label, null)}
       accessibilityState={{ selected: active }}
     >
       <TabIcon client={client} tab={tab} worktreePath={worktreePath} />
@@ -491,7 +522,7 @@ function TabIcon({ client, tab, worktreePath }: { client: NessClient; tab: Termi
   if (tab.type === 'agent' || tab.type === 'json-claude') {
     return (
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-        <AgentIcon kind={tab.agentKind ?? 'claude'} size={12} />
+        <TabKindIcon tab={tab} client={client} worktreePath={worktreePath} />
         {/* Live status for agent AND chat tabs, like the desktop tab strip
             (TerminalPanel's TAB_STATUS_DOT): chat tabs get processing /
             waiting / needs-approval statuses too. */}
@@ -499,13 +530,9 @@ function TabIcon({ client, tab, worktreePath }: { client: NessClient; tab: Termi
       </View>
     )
   }
-  if (tab.type === 'shell') return shellActive ? <Spin><Loader2 color={c.fgBright} size={12} /></Spin> : <SquareTerminal color={c.dim} size={12} />
-  if (tab.type === 'diff') return <FileDiff color={c.dim} size={12} />
-  if (tab.type === 'file') return <FileText color={c.dim} size={12} />
-  if (tab.type === 'browser') return <Globe color={c.dim} size={12} />
-  // WorktreeTabRows' kind icon: the review's status, or a plain checklist.
-  if (tab.type === 'review') return <ReviewStatusIcon client={client} worktreePath={worktreePath} size={12} showNone />
-  return null
+  // The strip swaps a busy shell's icon for a spinner, like the desktop strip.
+  if (tab.type === 'shell' && shellActive) return <Spin><Loader2 color={c.fgBright} size={12} /></Spin>
+  return <TabKindIcon tab={tab} client={client} worktreePath={worktreePath} />
 }
 
 function NonRunnablePlaceholder({ tab }: { tab: TerminalTab }) {
@@ -525,8 +552,7 @@ function NonRunnablePlaceholder({ tab }: { tab: TerminalTab }) {
 
 const s = themed(() => StyleSheet.create({
   inboxDot: { position: 'absolute', top: -5, right: -4, width: 7, height: 7, borderRadius: 4, backgroundColor: c.accent, borderWidth: 1, borderColor: c.panel },
-  // 45 = 44pt tap height + the 1px bottom border.
-  header: { height: 45, flexDirection: 'row', borderBottomWidth: 1, borderColor: c.border, backgroundColor: c.panel },
+  header: { height: HEADER_HEIGHT, flexDirection: 'row', borderBottomWidth: 1, borderColor: c.border, backgroundColor: c.panel },
   pickerBtn: {
     flexDirection: 'row',
     alignItems: 'center',
