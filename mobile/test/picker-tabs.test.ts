@@ -59,6 +59,12 @@ describe('nestedTabA11yLabel', () => {
   it('reads kind, title and status', () => {
     expect(nestedTabA11yLabel({ type: 'json-claude' }, 'Fix login', 'Needs approval')).toBe('Chat: Fix login, Needs approval')
   })
+  it('says an exited chat has exited, though the row draws no mark (desktop parity)', () => {
+    expect(nestedTabA11yLabel({ type: 'json-claude' }, 'Fix', null, true)).toBe('Chat: Fix, Exited')
+  })
+  it("doesn't voice a trailing ellipsis", () => {
+    expect(nestedTabA11yLabel({ type: 'agent' }, 'Build', 'Working...')).toBe('Terminal agent: Build, Working')
+  })
   it('says a slept tab is asleep (the row only dims its label), unless a status mark speaks', () => {
     expect(nestedTabA11yLabel({ type: 'shell', mode: 'asleep' }, 'Shell', null)).toBe('Shell, Asleep')
     expect(nestedTabA11yLabel({ type: 'json-claude', mode: 'asleep' }, 'Fix', 'Needs approval')).toBe('Chat: Fix, Needs approval')

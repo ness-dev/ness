@@ -46,13 +46,19 @@ export function visibleTabEntries(
 
 /** VoiceOver label for a nested tab row: kind (the icon says it visually),
  *  title and status — the status mark's label (renderer/tab-indicators.ts),
- *  else "Asleep" for a slept tab, which the row shows only as an italic,
- *  dimmed label. A title that only repeats the kind ("Shell") isn't read
- *  twice. */
-export function nestedTabA11yLabel(tab: Pick<TerminalTab, 'type' | 'mode'>, title: string, statusLabel: string | null): string {
+ *  else what the row doesn't mark, as the desktop sidebar doesn't: an
+ *  exited chat, or a slept tab (only an italic, dimmed label). A title that
+ *  only repeats the kind ("Shell") isn't read twice; a trailing ellipsis
+ *  ("Working...") isn't read at all. */
+export function nestedTabA11yLabel(
+  tab: Pick<TerminalTab, 'type' | 'mode'>,
+  title: string,
+  statusLabel: string | null,
+  exited = false
+): string {
   const kind = tabKindLabel(tab)
   const name = title === kind ? title : `${kind}: ${title}`
-  const status = statusLabel ?? (tab.mode === 'asleep' ? 'Asleep' : null)
+  const status = statusLabel?.replace(/\.+$/, '') ?? (exited ? 'Exited' : tab.mode === 'asleep' ? 'Asleep' : null)
   return status ? `${name}, ${status}` : name
 }
 

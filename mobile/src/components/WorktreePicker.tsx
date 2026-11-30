@@ -926,6 +926,8 @@ const NestedTabRow = memo(function NestedTabRow({
   const shellActive = useNess(client, (st) => tab.type === 'shell' && !!st.terminals.shellActivity[tab.id]?.active)
   const shellProcess = useNess(client, (st) => (tab.type === 'shell' ? st.terminals.shellActivity[tab.id]?.processName : undefined))
   const status = tabStatusSpec(tab.type, pty, { active: shellActive, processName: shellProcess })
+  // No mark, as on the desktop; VoiceOver still hears it.
+  const exited = useNess(client, (st) => tab.type === 'json-claude' && st.jsonClaude.sessions[tab.id]?.state === 'exited')
   const title = tab.customLabel ?? tab.label
   const asleep = tab.mode === 'asleep'
   // WorktreeTabRows: text-fg-bright when active, else text-muted; the kind
@@ -935,7 +937,7 @@ const NestedTabRow = memo(function NestedTabRow({
     <Pressable
       onPress={() => onSelectTab(path, tab.id)}
       accessibilityRole="button"
-      accessibilityLabel={nestedTabA11yLabel(tab, title, status?.label ?? null)}
+      accessibilityLabel={nestedTabA11yLabel(tab, title, status?.label ?? null, exited)}
       accessibilityHint="Opens this tab"
       accessibilityState={{ selected: active }}
       style={({ pressed }) => [s.tabRow, active && { backgroundColor: alpha(c.panelRaised, 0.8) }, pressed && !active && { backgroundColor: c.panelRaised }]}
