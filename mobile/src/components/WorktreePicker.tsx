@@ -51,7 +51,7 @@ import { tokenColor, tw } from '../tw'
 import { Pulse, Spin } from './Spin'
 import { ReviewStatusGlyph } from '../review/ReviewStatusIcon'
 import { reviewIconSpec, worktreeReviewStatus } from '../review/review-model'
-import { projectRowA11y, projectTap } from '../picker-selection'
+import { applyFolds, projectRowA11y, projectTap, worktreeRowA11y } from '../picker-selection'
 import { nestedTabA11yLabel, nestedTabStatus, showsNestedTabs, visibleTabEntries } from '../picker-tabs'
 import { useNess, type NessClient } from '../ness'
 import { TabKindIcon } from './TabKindIcon'
@@ -116,11 +116,14 @@ interface Ctx {
   editingAlias: string | null
   setEditingAlias: (p: string | null) => void
   openSheet: (title: string, subtitle: string | undefined, actions: Action[]) => void
+  /** Open a worktree as it is (a tab-less worktree's "Open" row). */
   onSelect: (path: string) => void
-  /** First tap on a project focuses (expands) it; a second opens main. */
+  /** Expands or folds the project in place (picker-selection.ts). */
   onProjectPress: (section: WorktreeRepoSectionModel, homePath: string) => void
-  /** The picker's list model, for showsNestedTabs. */
-  model: WorktreeListModel
+  /** Reveals or hides the row's tabs in place. */
+  onWorktreePress: (row: WorktreeRowModel) => void
+  /** Whether the row lists its tabs: showsNestedTabs with the taps. */
+  tabsShown: (row: WorktreeRowModel) => boolean
   activeTabId: string | null
   onSelectTab: (path: string, tabId: string) => void
 }
@@ -159,7 +162,13 @@ export function WorktreePicker({
   // The worktree whose project is expanded. Starts at the active one; a tap
   // on another project moves it there (picker-selection.ts). Per-client.
   const [focusPath, setFocusPath] = useState(activeWorktreeId)
-  const model = useListModel(fleet, merged, collapse, focusPath)
+  // Projects folded and rows whose tabs were toggled by a tap; reset each
+  // time the drawer opens (the picker remounts).
+  const [folded, setFolded] = useState<Record<string, boolean>>({})
+  const [tabOverrides, setTabOverrides] = useState<Record<string, boolean>>({})
+  const accordion = useListModel(fleet, merged, collapse, focusPath)
+  const model = useMemo(() => applyFolds(accordion, folded), [accordion, folded])
+  const tabsShown = (row: WorktreeRowModel) => showsNestedTabs(model, row, activeWorktreeId, tabOverrides)
   const entries = useFleetEntries(fleet)
   const loading = entries.some((e) => e.state.prs.loading)
   const snoozeDays = Math.max(1, Math.floor(entries[0]?.state.settings.snoozeDefaultDays ?? 7))
@@ -186,10 +195,24 @@ export function WorktreePicker({
     onSelect,
     onProjectPress: (section, homePath) => {
       const tap = projectTap(section, homePath)
-      if (tap.kind === 'open') onSelect(tap.path)
-      else setFocusPath(tap.path)
+      if (tap.kind === 'worktree') {
+        const home = section.homes.find((h) => h.path === tap.path)
+        if (home) ctx.onWorktreePress(home)
+      } else if (tap.kind === 'collapse') {
+        setFolded((f) => ({ ...f, [tap.scope]: true }))
+      } else {
+        setFocusPath(tap.path)
+        setFolded((f) => ({ ...f, [tap.scope]: false }))
+      }
     },
-    model,
+    onWorktreePress: (row) => {
+      const show = !tabsShown(row)
+      setTabOverrides((o) => ({ ...o, [row.path]: show }))
+      // The revealed worktree becomes the picker's focus, so its project
+      // stays the expanded one.
+      if (show) setFocusPath(row.path)
+    },
+    tabsShown,
     activeTabId,
     onSelectTab
   }
@@ -517,7 +540,7 @@ const ProjectRow = memo(function ProjectRow({
   const active = ctx.activeWorktreeId === row.path
   const title = row.alias ?? name
   const actions = rowActions(row, ctx, true)
-  const a11y = projectRowA11y(section)
+  const a11y = projectRowA11y(section, ctx.tabsShown(row))
   void repoRoot
   return (
     <Pressable
@@ -572,15 +595,17 @@ const Row = memo(function Row({ row, ctx }: { row: WorktreeRowModel; ctx: Ctx })
   const label = row.alias ?? row.worktree.branch
   const prunable = !!row.worktree.prunable
   const actions = rowActions(row, ctx, false)
+  const a11y = worktreeRowA11y(ctx.tabsShown(row))
   const st = STATUS[row.displayStatus]
   const pr = row.prStatus
   const detached = detachedLikeTooltip(row.worktree.branch)
   return (
     <Pressable
-      onPress={() => ctx.onSelect(row.path)}
+      onPress={() => ctx.onWorktreePress(row)}
       style={({ pressed }) => [s.row, row.deleting && { opacity: 0.6 }, pressed && !active && { backgroundColor: c.panelRaised }]}
       accessibilityRole="button"
-      accessibilityState={{ selected: active }}
+      accessibilityHint={a11y.hint}
+      accessibilityState={{ selected: active, expanded: a11y.expanded }}
     >
       {row.deleting ? (
         <Spin>
@@ -799,7 +824,7 @@ function PhantomRow({ pr, showRepo }: { pr: AssignedPR; showRepo: boolean }) {
  *  re-render (any state frame, streamed tokens included) doesn't reach the
  *  tab rows. Which rows get tabs: showsNestedTabs (desktop 'selected'). */
 function RowTabs({ row, ctx }: { row: WorktreeRowModel; ctx: Ctx }) {
-  if (!showsNestedTabs(ctx.model, row, ctx.activeWorktreeId)) return null
+  if (!ctx.tabsShown(row)) return null
   const client = clientFor(ctx, row.path)
   if (!client) return null
   return (
@@ -808,6 +833,7 @@ function RowTabs({ row, ctx }: { row: WorktreeRowModel; ctx: Ctx }) {
       path={row.path}
       activeTabId={ctx.activeWorktreeId === row.path ? ctx.activeTabId : null}
       onSelectTab={ctx.onSelectTab}
+      onOpen={ctx.onSelect}
     />
   )
 }
@@ -816,19 +842,38 @@ const NestedTabs = memo(function NestedTabs({
   client,
   path,
   activeTabId,
-  onSelectTab
+  onSelectTab,
+  onOpen
 }: {
   client: NessClient
   path: string
   activeTabId: string | null
   onSelectTab: (path: string, tabId: string) => void
+  /** Must be stable too: the leaf a worktree with no tabs gets. */
+  onOpen: (path: string) => void
 }) {
   // Per-worktree selector: the pane tree keeps its identity until this
   // worktree's tabs change.
   const tree = useNess(client, (st) => st.terminals.panes[path])
   const entries = useMemo(() => worktreeTabEntries(tree), [tree])
   const [showAll, setShowAll] = useState(false)
-  if (entries.length === 0) return null
+  // Picking a tab is what opens a worktree from the drawer; with none to
+  // pick, this leaf stands in for one. The worktree screen offers + chat.
+  if (entries.length === 0) {
+    return (
+      <Pressable
+        onPress={() => onOpen(path)}
+        accessibilityRole="button"
+        accessibilityLabel="No tabs. Open worktree"
+        accessibilityHint="Opens this worktree"
+        style={({ pressed }) => [s.tabRow, { marginBottom: 4 }, pressed && { backgroundColor: c.panelRaised }]}
+      >
+        <Text style={s.faintXs}>No tabs ·</Text>
+        <Text style={{ fontSize: fs.sm, color: c.accent }}>Open</Text>
+        <ChevronRight color={c.accent} size={12} />
+      </Pressable>
+    )
+  }
   const { shown, hidden } = showAll ? { shown: entries, hidden: 0 } : visibleTabEntries(entries, activeTabId)
   return (
     <View style={{ paddingBottom: 4 }}>
