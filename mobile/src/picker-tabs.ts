@@ -1,7 +1,7 @@
 // Tabs nested under worktree rows in the picker. The rows mirror the desktop's WorktreeTabRows: every
 // tab, file and diff ones included, in worktreeTabEntries order. Pure, so
 // it's unit-tested without React Native.
-import type { PtyStatus, TerminalTab } from '../../src/shared/state/terminals'
+import type { TerminalTab } from '../../src/shared/state/terminals'
 import type { WorktreeTabEntry } from '../../src/renderer/worktree-tab-entries'
 import { homeShowsTabs, type WorktreeListModel, type WorktreeRowModel } from '../../src/renderer/worktree-list-model'
 
@@ -44,47 +44,16 @@ export function visibleTabEntries(
   return { shown, hidden: entries.length - limit }
 }
 
-export type NestedTabStatus = 'working' | 'waiting' | 'needs-approval' | 'exited' | 'asleep' | 'running' | null
-
-/** One status per tab row, by the desktop's rules: a shell shows only
- *  whether a command is running; agent and chat tabs show their PTY
- *  status. The phone adds the two the desktop shows by other means: an
- *  exited chat session (the desktop's chat pane says so) and an asleep
- *  tab (the desktop italicises the label). Attention wins over asleep. */
-export function nestedTabStatus(
-  tab: Pick<TerminalTab, 'type' | 'mode'>,
-  status: PtyStatus | undefined,
-  shellRunning: boolean,
-  sessionExited: boolean
-): NestedTabStatus {
-  if (tab.type === 'shell') {
-    if (shellRunning) return 'running'
-    return tab.mode === 'asleep' ? 'asleep' : null
-  }
-  if (status === 'needs-approval') return 'needs-approval'
-  if (status === 'processing') return 'working'
-  if (status === 'waiting') return 'waiting'
-  if (tab.type === 'json-claude' && sessionExited) return 'exited'
-  if (tab.mode === 'asleep') return 'asleep'
-  return null
-}
-
-export const NESTED_TAB_STATUS_LABEL: Record<Exclude<NestedTabStatus, null>, string> = {
-  working: 'Working',
-  waiting: 'Waiting for input',
-  'needs-approval': 'Needs approval',
-  exited: 'Exited',
-  asleep: 'Asleep',
-  running: 'Running a command'
-}
-
 /** VoiceOver label for a nested tab row: kind (the icon says it visually),
- *  title and status. A title that only repeats the kind ("Shell") isn't
- *  read twice. */
-export function nestedTabA11yLabel(tab: Pick<TerminalTab, 'type'>, title: string, status: NestedTabStatus): string {
+ *  title and status — the status mark's label (renderer/tab-indicators.ts),
+ *  else "Asleep" for a slept tab, which the row shows only as an italic,
+ *  dimmed label. A title that only repeats the kind ("Shell") isn't read
+ *  twice. */
+export function nestedTabA11yLabel(tab: Pick<TerminalTab, 'type' | 'mode'>, title: string, statusLabel: string | null): string {
   const kind = tabKindLabel(tab)
   const name = title === kind ? title : `${kind}: ${title}`
-  return status ? `${name}, ${NESTED_TAB_STATUS_LABEL[status]}` : name
+  const status = statusLabel ?? (tab.mode === 'asleep' ? 'Asleep' : null)
+  return status ? `${name}, ${status}` : name
 }
 
 /** What kind of tab, for VoiceOver (the icon says it visually). */

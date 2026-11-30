@@ -508,7 +508,7 @@ function TabChip({
       accessibilityLabel={nestedTabA11yLabel(tab, tab.customLabel ?? tab.label, null)}
       accessibilityState={{ selected: active }}
     >
-      <TabIcon client={client} tab={tab} worktreePath={worktreePath} />
+      <TabIcon client={client} tab={tab} worktreePath={worktreePath} color={active ? c.fgBright : c.dim} />
       <Text style={[s.tabText, active && { color: c.fgBright }]} numberOfLines={1}>
         {tab.customLabel ?? tab.label}
       </Text>
@@ -516,13 +516,14 @@ function TabChip({
   )
 }
 
-function TabIcon({ client, tab, worktreePath }: { client: NessClient; tab: TerminalTab; worktreePath: string }) {
+/** `color` is the chip's label colour, which kind icons follow. */
+function TabIcon({ client, tab, worktreePath, color }: { client: NessClient; tab: TerminalTab; worktreePath: string; color: string }) {
   const status = useNess(client, (st) => (st.terminals.statuses[tab.id] ?? 'idle') as PtyStatus)
   const shellActive = useNess(client, (st) => !!st.terminals.shellActivity[tab.id]?.active)
   if (tab.type === 'agent' || tab.type === 'json-claude') {
     return (
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-        <TabKindIcon tab={tab} client={client} worktreePath={worktreePath} />
+        <TabKindIcon tab={tab} client={client} worktreePath={worktreePath} color={color} />
         {/* Live status for agent AND chat tabs, like the desktop tab strip
             (TerminalPanel's TAB_STATUS_DOT): chat tabs get processing /
             waiting / needs-approval statuses too. */}
@@ -532,7 +533,7 @@ function TabIcon({ client, tab, worktreePath }: { client: NessClient; tab: Termi
   }
   // The strip swaps a busy shell's icon for a spinner, like the desktop strip.
   if (tab.type === 'shell' && shellActive) return <Spin><Loader2 color={c.fgBright} size={12} /></Spin>
-  return <TabKindIcon tab={tab} client={client} worktreePath={worktreePath} />
+  return <TabKindIcon tab={tab} client={client} worktreePath={worktreePath} color={color} />
 }
 
 function NonRunnablePlaceholder({ tab }: { tab: TerminalTab }) {
