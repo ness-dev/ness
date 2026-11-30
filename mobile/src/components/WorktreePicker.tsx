@@ -112,7 +112,8 @@ interface Ctx {
   onSelect: (path: string) => void
   /** First tap on a project focuses (expands) it; a second opens main. */
   onProjectPress: (section: WorktreeRepoSectionModel, homePath: string) => void
-  /** Experimental Settings toggle: list each visible worktree's tabs under it. */
+  /** Experimental Settings toggle: list tabs under the rows showsNestedTabs
+   *  picks (the desktop's 'selected' mode). */
   showTabs: boolean
   /** The picker's list model, for showsNestedTabs. */
   model: WorktreeListModel

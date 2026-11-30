@@ -150,7 +150,7 @@ export function SettingsSheet({ onClose }: { onClose: () => void }) {
             <View style={{ flex: 1, minWidth: 0 }}>
               <Text style={[s.rowLabel, { color: c.fgBright }]}>Show tabs in worktree list (experimental)</Text>
               <Text style={[s.rowLabel, { fontSize: fs.xs, marginTop: 2 }]}>
-                List each worktree's chats, terminals and shells under it, like the desktop sidebar. Tap one to open it.
+                List chats, terminals and shells under the worktree you're on and each open project's main, like the desktop sidebar. Tap one to open it.
               </Text>
             </View>
             <Switch
