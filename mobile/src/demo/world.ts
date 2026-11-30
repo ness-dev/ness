@@ -130,7 +130,7 @@ export class DemoWorld {
       const derived = this.derive(id)
       if (!derived || this.lastStatus.get(id) === derived.key) continue
       this.lastStatus.set(id, derived.key)
-      this.dispatch({ type: 'terminals/statusChanged', payload: { id, status: derived.status, pendingTool: derived.pendingTool } })
+      this.dispatch({ type: 'terminals/statusChanged', payload: { id, status: derived.status, pendingTool: derived.pendingTool, at: this.now() } })
     }
   }
 
@@ -603,6 +603,14 @@ export class DemoWorld {
       },
       'snooze:unsnooze': (path: string) => {
         this.dispatch({ type: 'snooze/clear', payload: path })
+        return true
+      },
+      'inbox:markSeen': (_path: string, tabId: string) => {
+        this.dispatch({ type: 'inbox/seen', payload: { tabId, ts: this.now() } })
+        return true
+      },
+      'inbox:markPrSeen': (worktreePath: string, fingerprint: string) => {
+        this.dispatch({ type: 'inbox/prSeen', payload: { worktreePath, fingerprint } })
         return true
       },
       'repoConfig:set': (repoRoot: string, next: Record<string, unknown>) => {
