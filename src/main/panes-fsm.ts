@@ -784,6 +784,34 @@ export class PanesFSM {
     this.addTab(wtPath, tab)
   }
 
+  /** Focus the worktree's Summary tab, creating it as the first tab of the
+   *  first pane when there is none, so it's the tab a returning user lands
+   *  on. One per worktree. */
+  openSummaryTab(wtPath: string): void {
+    const tree = this.getTree(wtPath)
+    const existing = tree && getLeaves(tree).flatMap((l) => l.tabs).find((t) => t.type === 'summary')
+    if (existing) {
+      this.focusTab(wtPath, existing.id)
+      return
+    }
+    const tab: TerminalTab = {
+      id: `summary-${wtPath.replace(/[^a-zA-Z0-9]/g, '-')}-${Date.now()}`,
+      type: 'summary',
+      label: 'Summary'
+    }
+    if (!tree) {
+      this.addTab(wtPath, tab)
+      return
+    }
+    const first = getLeaves(tree)[0]
+    this.commit(
+      wtPath,
+      mapLeaves(tree, (l) =>
+        l.id === first.id ? { ...l, tabs: [tab, ...l.tabs], activeTabId: tab.id } : l
+      )
+    )
+  }
+
   /** Open (or focus) a file viewer tab for `filePath` (worktree-relative).
    *  Dedupes on filePath so opening the same file from the changed-files
    *  panel or a clicked terminal file-link converges on one shared tab.

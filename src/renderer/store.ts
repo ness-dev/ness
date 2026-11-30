@@ -43,6 +43,7 @@ import {
   type ReviewRequest,
   type ReviewSubmission
 } from '../shared/state/reviews'
+import type { WorktreeSummary } from '../shared/state/summaries'
 import { latestAgentReviewStatus, type ReviewStatus } from '../shared/review-status'
 import {
   mergeClientOwnedSettings,
@@ -1291,6 +1292,10 @@ export function useReviewSubmissions(worktreePath: string | null): ReviewSubmiss
       ? s.reviews.byPath[worktreePath]?.submissions ?? EMPTY_REVIEW_SUBMISSIONS
       : EMPTY_REVIEW_SUBMISSIONS
   )
+}
+
+export function useWorktreeSummary(worktreePath: string | null): WorktreeSummary | null {
+  return useAppState((s) => (worktreePath ? s.summaries.byPath[worktreePath] ?? null : null))
 }
 
 export function useReviewRequests(worktreePath: string | null): ReviewRequest[] {

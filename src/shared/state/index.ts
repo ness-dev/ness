@@ -147,6 +147,12 @@ import {
   type ReviewsState
 } from './reviews'
 import {
+  initialSummaries,
+  summariesReducer,
+  type SummariesEvent,
+  type SummariesState
+} from './summaries'
+import {
   initialSubscriptions,
   subscriptionsReducer,
   type SubscriptionsEvent,
@@ -275,6 +281,7 @@ export type {
   ReviewAnchorUpdate,
   WorktreeReview
 } from './reviews'
+export type { SummariesState, SummariesEvent, WorktreeSummary } from './summaries'
 export type {
   SubscriptionsState,
   SubscriptionsEvent,
@@ -314,6 +321,7 @@ export interface AppState {
   aliases: AliasesState
   permissions: PermissionsState
   reviews: ReviewsState
+  summaries: SummariesState
   subscriptions: SubscriptionsState
   origins: OriginsState
   notifications: NotificationsState
@@ -343,6 +351,7 @@ export type StateEvent =
   | AliasesEvent
   | PermissionsEvent
   | ReviewsEvent
+  | SummariesEvent
   | SubscriptionsEvent
   | OriginsEvent
   | NotificationsEvent
@@ -372,6 +381,7 @@ export const initialState: AppState = {
   aliases: initialAliases,
   permissions: initialPermissions,
   reviews: initialReviews,
+  summaries: initialSummaries,
   subscriptions: initialSubscriptions,
   origins: initialOrigins,
   notifications: initialNotifications
@@ -501,6 +511,12 @@ export function rootReducer(state: AppState, event: StateEvent): AppState {
       reviews: reviewsReducer(state.reviews, event as ReviewsEvent)
     }
   }
+  if (event.type.startsWith('summaries/')) {
+    return {
+      ...state,
+      summaries: summariesReducer(state.summaries, event as SummariesEvent)
+    }
+  }
   if (event.type.startsWith('subscriptions/')) {
     return {
       ...state,
@@ -577,6 +593,7 @@ export function mergeWireSnapshot(state: WireSnapshotState): AppState {
     aliases: { ...initialState.aliases, ...state.aliases },
     permissions: { ...initialState.permissions, ...state.permissions },
     reviews: { ...initialState.reviews, ...state.reviews },
+    summaries: { ...initialState.summaries, ...state.summaries },
     subscriptions: { ...initialState.subscriptions, ...state.subscriptions },
     origins: { ...initialState.origins, ...state.origins },
     notifications: { ...initialState.notifications, ...state.notifications }

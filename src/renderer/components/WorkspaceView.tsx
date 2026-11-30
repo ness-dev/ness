@@ -21,6 +21,7 @@ import { FileView } from './FileView'
 import { BrowserPanel } from './BrowserPanel'
 import { JsonModeChat } from './JsonModeChat'
 import { ReviewPane } from './ReviewPane'
+import { SummaryView } from './SummaryView'
 import { ErrorBoundary } from './ErrorBoundary'
 import { useBackend } from '../backend'
 
@@ -609,6 +610,8 @@ function WorkspaceViewInner({
                         : undefined
                     }
                   />
+                ) : tab.type === 'summary' ? (
+                  <SummaryView worktreePath={worktreePath} />
                 ) : (
                   <XTerminal
                     terminalId={tab.id}

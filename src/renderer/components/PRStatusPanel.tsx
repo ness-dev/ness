@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
-import { ExternalLink, GitMerge, GitMergeConflict, Check, GitPullRequest, RefreshCw, Loader2, ArrowDown, CircleDot, CircleCheck, Bot } from 'lucide-react'
-import { useCiNotify, useRepoConfigs, useSettings } from '../store'
+import { ExternalLink, GitMerge, GitMergeConflict, Check, GitPullRequest, RefreshCw, Loader2, ArrowDown, CircleDot, CircleCheck, Bot, ScrollText } from 'lucide-react'
+import { useCiNotify, useRepoConfigs, useSettings, useWorktreeSummary } from '../store'
 import { isCiNotifyEnabled } from '../../shared/state/ci-notify'
 import { useBackend } from '../backend'
 import type {
@@ -584,6 +584,7 @@ export function PRStatusPanel({
   const mergeAction = usePRMergeAction(pr, worktree, needsGithubToken)
   const approveAction = usePRApproveAction(pr, worktree, settings.viewerLogin, needsGithubToken)
   const aiReview = useAiReviewAction(worktree)
+  const summary = useWorktreeSummary(worktree?.path ?? null)
 
   const refreshButton = !needsGithubToken && onRefresh ? (
     <Tooltip label="Refresh PR status" side="left">
@@ -636,6 +637,18 @@ export function PRStatusPanel({
 
       {!needsGithubToken && pr === null && (
         <div className="px-3 py-2 text-xs text-faint">No PR for this branch</div>
+      )}
+
+      {summary && worktree && (
+        <div className="px-3 pt-1 pb-2">
+          <button
+            onClick={() => void backend.panesOpenSummary(worktree.path)}
+            className="w-full text-xs px-2 py-1.5 rounded flex items-center justify-center gap-1.5 transition-colors cursor-pointer bg-success/15 hover:bg-success/25 text-success"
+          >
+            <ScrollText className="icon-xs" />
+            Open summary
+          </button>
+        </div>
       )}
 
       {!needsGithubToken && pr !== undefined && settings.agentReviewsEnabled && aiReview.row}

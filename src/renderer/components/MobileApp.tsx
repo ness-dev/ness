@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ChevronDown, RefreshCw, Loader2, SquareTerminal, FileText, FileDiff, Globe, X, ExternalLink, PanelRightOpen, PanelRightClose, Layers, Rows3, Sparkles, Plus } from 'lucide-react'
+import { ChevronDown, RefreshCw, Loader2, SquareTerminal, FileText, FileDiff, Globe, X, ExternalLink, PanelRightOpen, PanelRightClose, Layers, Rows3, Sparkles, Plus, ScrollText } from 'lucide-react'
 import { useWorktrees, usePanes, useTerminals, usePrs, useSettings, useAliases } from '../store'
 import { useBackend } from '../backend'
 import { getLeaves } from '../../shared/state/terminals'
@@ -13,6 +13,7 @@ import { useWorktreeListModel } from '../hooks/useWorktreeListModel'
 import { MobileTerminal } from './MobileTerminal'
 import { MobileRightPanel } from './MobileRightPanel'
 import { JsonModeChat } from './JsonModeChat'
+import { SummaryView } from './SummaryView'
 import { AgentIcon } from './AgentIcon'
 import { randomUUID } from '../uuid'
 import { HotkeysProvider } from './Tooltip'
@@ -333,7 +334,13 @@ export function MobileApp(): JSX.Element {
           )
         )}
         {activeWorktree && selectedTab && !isRunnable(selectedTab) && (
-          <NonRunnableTabPlaceholder tab={selectedTab} />
+          selectedTab.type === 'summary' ? (
+            <div className="absolute inset-0 flex flex-col">
+              <SummaryView worktreePath={activeWorktree.path} />
+            </div>
+          ) : (
+            <NonRunnableTabPlaceholder tab={selectedTab} />
+          )
         )}
         {activeWorktree && !selectedTab && (
           <EmptyScreen message="This worktree has no tabs yet. Open it on desktop to spawn one." />
@@ -616,6 +623,7 @@ function TabIcon({ tab, shellActivity, status }: { tab: TerminalTab; shellActivi
   if (tab.type === 'diff') return <FileDiff className="icon-xs text-dim" />
   if (tab.type === 'file') return <FileText className="icon-xs text-dim" />
   if (tab.type === 'browser') return <Globe className="icon-xs text-dim" />
+  if (tab.type === 'summary') return <ScrollText className="icon-xs text-dim" />
   return <span />
 }
 

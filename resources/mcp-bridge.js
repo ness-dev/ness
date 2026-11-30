@@ -509,6 +509,24 @@ const TOOLS = [
     }
   },
   {
+    name: 'write_summary',
+    description:
+      "Write the user's summary of your finished work on this worktree. Ness shows it in the worktree's Summary tab, which opens first when the user comes back to the worktree, so it is how the user catches up on what you did without reading this chat.\n\nWrite it when the work is done: the change is committed and pushed, CI is green (check with get_worktree_status), and if a review happened, the reviewer approved. Ness reminds you when a review approves. Calling it again replaces the summary, so rewrite it after later changes rather than leaving it stale.\n\nMarkdown, written for someone who has not read the diff or this conversation, much like a good PR description: what was built or fixed, why, how it works where that isn't obvious (a ```mermaid block renders as a diagram), how it was verified, and anything the user still needs to decide or do. Include screenshots of any visible change: embed the absolute path screenshot_tab returned as ![caption](/abs/path.png), optionally with #w=600 for width. Ness keeps its own copy, so temp paths are fine.",
+    inputSchema: {
+      type: 'object',
+      properties: {
+        markdown: { type: 'string', description: 'The summary, as markdown.' }
+      },
+      required: ['markdown']
+    }
+  },
+  {
+    name: 'get_summary',
+    description:
+      "Read this worktree's current Summary tab contents, if any, as markdown — e.g. to update it after more work instead of rewriting from scratch.",
+    inputSchema: { type: 'object', properties: {} }
+  },
+  {
     name: 'get_worktree_status',
     description:
       "Git and pull request status of one worktree: branch, the PR (number, state, CI result and failing checks, review decision, conflicts), commits on the branch with which are unpushed, uncommitted files, and how many tabs follow it. Defaults to your own worktree. The PR fields are from Ness's last GitHub poll, so they can be a few minutes behind; the git fields are read fresh.",
@@ -1282,6 +1300,17 @@ async function handleToolCall(name, args) {
   if (name === 'list_subscriptions') {
     const r = await callControl('GET', '/subscriptions')
     return JSON.stringify(r, null, 2)
+  }
+  if (name === 'write_summary') {
+    if (!args || typeof args.markdown !== 'string' || !args.markdown.trim()) {
+      throw new Error('markdown is required')
+    }
+    await callControl('POST', '/summary', { markdown: args.markdown })
+    return "Summary saved. It is in this worktree's Summary tab, which Ness now shows first. Call write_summary again to replace it if the work changes."
+  }
+  if (name === 'get_summary') {
+    const r = await callControl('GET', '/summary')
+    return r.summary ? r.summary.markdown : 'This worktree has no summary yet.'
   }
   if (name === 'report_progress') {
     if (!args || typeof args.message !== 'string' || !args.message.trim()) {

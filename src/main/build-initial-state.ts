@@ -36,6 +36,7 @@ import {
   type ReviewsState,
   type WorktreeReview
 } from '../shared/state/reviews'
+import { initialSummaries, type WorktreeSummary } from '../shared/state/summaries'
 import { ruleKey, type StoredPermissionRule } from '../shared/permission-match'
 import {
   initialSettings,
@@ -268,6 +269,7 @@ export function buildInitialAppState(
       approvedSetupCommands: sanitizeApprovedSetupCommands(config.approvedSetupCommands)
     },
     reviews: config.reviews ? { byPath: sanitizeReviews(config.reviews) } : initialReviews,
+    summaries: config.summaries ? { byPath: sanitizeSummaries(config.summaries) } : initialSummaries,
     subscriptions: Array.isArray(config.worktreeSubscriptions)
       ? { list: config.worktreeSubscriptions.filter(isStoredSubscription) }
       : initialSubscriptions,
@@ -454,6 +456,33 @@ export function sanitizeApprovedSetupCommands(raw: unknown): Record<string, stri
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out
   for (const [root, cmd] of Object.entries(raw as Record<string, unknown>)) {
     if (root.startsWith('/') && typeof cmd === 'string' && cmd.trim()) out[root] = cmd
+  }
+  return out
+}
+
+/** Drop summaries a hand-edited or older config left malformed. */
+export function sanitizeSummaries(raw: unknown): Record<string, WorktreeSummary> {
+  if (!raw || typeof raw !== 'object') return {}
+  const out: Record<string, WorktreeSummary> = {}
+  for (const [path, s] of Object.entries(raw as Record<string, Partial<WorktreeSummary>>)) {
+    if (
+      !s ||
+      typeof s !== 'object' ||
+      typeof s.markdown !== 'string' ||
+      typeof s.authorTabId !== 'string' ||
+      typeof s.createdAt !== 'number' ||
+      typeof s.updatedAt !== 'number'
+    ) {
+      continue
+    }
+    out[path] = {
+      markdown: s.markdown,
+      authorTabId: s.authorTabId,
+      ...(typeof s.authorLabel === 'string' ? { authorLabel: s.authorLabel } : {}),
+      ...(typeof s.headSha === 'string' ? { headSha: s.headSha } : {}),
+      createdAt: s.createdAt,
+      updatedAt: s.updatedAt
+    }
   }
   return out
 }

@@ -50,7 +50,7 @@ import { getOrCreateWsToken, rotateWsToken } from './ws-token'
 import { networkInterfaces } from 'os'
 import type { Server as HttpServer } from 'http'
 import type { ServerTransport, ConnectionContext } from '../shared/transport/transport'
-import { detectRuntime } from './paths'
+import { detectRuntime, userDataDir } from './paths'
 import { fixPathFromLoginShell } from './path-fix'
 import { ChatStartGate } from './chat-start-gate'
 import { createSingleFlight } from '../shared/single-flight'
@@ -217,6 +217,7 @@ import {
   submitReview,
   type ReviewServiceDeps
 } from './review-service'
+import { removeSummaryImages, writeSummary } from './summary-service'
 import { buildMergeConflictMessage } from './merge-conflict-request'
 import { writeMcpConfigForTerminal, pruneMcpConfigs, getBridgeScriptPath } from './mcp-config'
 import { getControlServerInfo } from './control-server'
@@ -933,6 +934,19 @@ store.subscribe((event) => {
       delete config.reviews
     } else {
       config.reviews = byPath
+    }
+    saveConfig(config)
+  }
+})
+
+// Persist Summary tab contents so they survive restart.
+store.subscribe((event) => {
+  if (event.type.startsWith('summaries/')) {
+    const byPath = store.getSnapshot().state.summaries.byPath
+    if (Object.keys(byPath).length === 0) {
+      delete config.summaries
+    } else {
+      config.summaries = byPath
     }
     saveConfig(config)
   }
@@ -2070,6 +2084,12 @@ store.subscribe((event) => {
   for (const path of Object.keys(byPath)) {
     if (!live.has(path)) {
       store.dispatch({ type: 'reviews/worktreeRemoved', payload: { worktreePath: path } })
+    }
+  }
+  for (const path of Object.keys(store.getSnapshot().state.summaries.byPath)) {
+    if (!live.has(path)) {
+      store.dispatch({ type: 'summaries/deleted', payload: { worktreePath: path } })
+      void removeSummaryImages(userDataDir(), path)
     }
   }
 })
@@ -4050,6 +4070,10 @@ function registerIpcHandlers(): void {
   )
   transport.onRequest('panes:openReview', (_ctx, wtPath: string) => {
     panesFSM.openReviewTab(wtPath)
+    return true
+  })
+  transport.onRequest('panes:openSummary', (_ctx, wtPath: string) => {
+    panesFSM.openSummaryTab(wtPath)
     return true
   })
   transport.onRequest(
@@ -6392,6 +6416,20 @@ async function runBoot(): Promise<void> {
         changedFiles: (p) => getChangedFiles(p, 'working')
       }),
     listChatTabs: listWorktreeChatTabs,
+    summary: {
+      get: (worktreePath) => store.getSnapshot().state.summaries.byPath[worktreePath] ?? null,
+      write: async (worktreePath, callerTabId, markdown) => {
+        const summary = await writeSummary(
+          store,
+          { dataDir: userDataDir(), headSha: (p) => resolveCommitSha(p, 'HEAD') },
+          worktreePath,
+          callerTabId,
+          markdown
+        )
+        panesFSM.openSummaryTab(worktreePath)
+        return summary
+      }
+    },
     reviews: {
       list: (worktreePath, filter) => listReviewComments(store, worktreePath, filter),
       addComment: (worktreePath, callerTabId, input) =>

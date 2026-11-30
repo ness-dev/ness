@@ -8,7 +8,8 @@ const PERSISTED_TAB_TYPES = new Set<TerminalTab['type']>([
   'json-claude',
   'review',
   'file',
-  'diff'
+  'diff',
+  'summary'
 ])
 
 /** The tab fields that survive a restart. Saving and restoring both copy

@@ -10,7 +10,7 @@ import {
   type MouseEvent as ReactMouseEvent,
   type ReactNode
 } from 'react'
-import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markdown'
+import ReactMarkdown, { type Components } from 'react-markdown'
 import { rehypeHighlightShared } from '../rehype-highlight-shared'
 import { ASSISTANT_REMARK_PLUGINS, USER_REMARK_PLUGINS } from '../chat-remark-plugins'
 import type { PluggableList } from 'unified'
@@ -74,6 +74,7 @@ import { automationLabel } from './json-mode-cards/automation-label'
 import { buildChildrenMap, isSubAgentToolName } from './json-mode-cards/grouping'
 import { JsonModeMentionPopover, type MentionPopoverItem } from './JsonModeMentionPopover'
 import { JsonModeChatImageThumb } from './JsonModeChatImageThumb'
+import { MarkdownImage, chatUrlTransform } from './MarkdownImage'
 import { ResizeHandle } from './ResizeHandle'
 import {
   clampComposerHeight,
@@ -92,11 +93,6 @@ import {
   getChatCapabilities,
   supportsConversationFork
 } from '../../shared/agent-registry'
-import {
-  parseImageAlt,
-  parseImageTitle,
-  resolveLocalImageSrc
-} from '../../shared/chat-image-src'
 import {
   QUESTION_TOOL_NAME,
   type HeldNotice,
@@ -119,63 +115,6 @@ import {
 const REMARK_PLUGINS = ASSISTANT_REMARK_PLUGINS
 const REHYPE_PLUGINS = [rehypeHighlightShared, rehypeColorHex]
 
-/** Markdown `![alt](…)` in a message. An agent that just took a browser
- *  screenshot can embed it in its prose to show the thing it built — the
- *  file is on the machine running the session, so it loads over the
- *  attachment-read IPC rather than as a page-origin URL. Remote srcs are
- *  left to the browser (react-markdown's urlTransform has already
- *  sanitized the protocol by the time we see them).
- *
- *  Display size comes from a spec in the alt (`![panel|400](…)`) or the
- *  title (`![panel](… "=400x300")`) — see shared/chat-image-src. */
-function MarkdownImage({
-  src,
-  alt,
-  title
-}: {
-  src?: string
-  alt?: string
-  title?: string
-}): JSX.Element | null {
-  const parsedAlt = parseImageAlt(alt)
-  const parsedTitle = parseImageTitle(title)
-  const local = resolveLocalImageSrc(src)
-  const dimensions = parsedAlt.size ?? parsedTitle.size ?? local?.size ?? undefined
-  if (local) {
-    return (
-      <JsonModeChatImageThumb
-        path={local.path}
-        mediaType={local.mediaType}
-        shape="inline"
-        alt={parsedAlt.alt || undefined}
-        dimensions={dimensions}
-      />
-    )
-  }
-  if (!src) return null
-  return (
-    <img
-      src={src}
-      alt={parsedAlt.alt}
-      title={parsedTitle.title}
-      loading="lazy"
-      style={
-        dimensions
-          ? {
-              width: dimensions.widthPercent
-                ? `${dimensions.widthPercent}%`
-                : dimensions.width
-                  ? `${dimensions.width}px`
-                  : undefined,
-              height: dimensions.height ? `${dimensions.height}px` : undefined
-            }
-          : undefined
-      }
-      className={dimensions ? 'max-w-full rounded' : 'max-h-64 max-w-lg rounded'}
-    />
-  )
-}
-
 // react-markdown v10's Components type only lists known HTML tag names,
 // but the runtime accepts any string tag; cast to register our custom
 // <insight-card> element.
@@ -185,14 +124,6 @@ const MARKDOWN_COMPONENTS = {
   pre: MarkdownPre
 } as unknown as Components
 
-// react-markdown's default transform blanks any src whose protocol isn't
-// http(s)/mailto/xmpp/irc, which includes the file:// form of a local
-// screenshot. Let those through — MarkdownImage decides what's local, and
-// a bare absolute path (the form we tell agents to use) already survives
-// the default transform untouched.
-function chatUrlTransform(url: string): string {
-  return /^file:\/\//i.test(url) ? url : defaultUrlTransform(url)
-}
 
 // Matches color literals we want to swatch:
 //   - #RRGGBB and #RRGGBBAA hex. 3-hex (#fff) and 4-hex (#ffff) are

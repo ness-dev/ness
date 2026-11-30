@@ -80,6 +80,9 @@ export const NESS_AUTO_ALLOWED_TOOLS: readonly string[] = [
   'reply_to_comment',
   'resolve_comment',
   'submit_review',
+  // Summary tab
+  'write_summary',
+  'get_summary',
   // Browser tabs (everything except eval_tab)
   'list_browser_tabs',
   'create_browser_tab',

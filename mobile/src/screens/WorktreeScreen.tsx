@@ -8,7 +8,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Keyboard, Linking, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native'
 import { Redirect, router } from 'expo-router'
-import { ChevronDown, FileDiff, FileText, Globe, Loader2, PanelRightOpen, Plus, SquareTerminal } from 'lucide-react-native'
+import { ChevronDown, FileDiff, FileText, Globe, Loader2, PanelRightOpen, Plus, ScrollText, SquareTerminal } from 'lucide-react-native'
 import { supportsChat } from '../../../src/shared/agent-registry'
 import { makeTerminalId } from '../../../src/shared/terminal-id'
 import type { PtyStatus, TerminalTab } from '../../../src/shared/state/terminals'
@@ -29,6 +29,7 @@ import { Empty } from '../components/Empty'
 import { TerminalView } from '../terminal/TerminalView'
 import { ViewerTab } from '../viewer/ViewerTab'
 import { ReviewTab } from '../review/ReviewTab'
+import { SummaryTab } from '../summary/SummaryTab'
 import { ReviewStatusIcon } from '../review/ReviewStatusIcon'
 import { useFollowOpenedReview } from '../viewer/open-tab'
 import { DemoBadge, DemoMenu } from '../demo/DemoUI'
@@ -314,7 +315,10 @@ export function WorktreeScreen({ wtPath, tabParam }: { wtPath: string; tabParam?
         {activeWorktree && client && selectedTab && selectedTab.type === 'review' && (
           <ReviewTab key={`${client.id}:${selectedTab.id}`} client={client} worktreePath={activeWorktree.path} tab={selectedTab} />
         )}
-        {activeWorktree && selectedTab && !['json-claude', 'agent', 'shell', 'file', 'diff', 'review'].includes(selectedTab.type) && (
+        {activeWorktree && client && selectedTab && selectedTab.type === 'summary' && (
+          <SummaryTab key={`${client.id}:${selectedTab.id}`} client={client} worktreePath={activeWorktree.path} />
+        )}
+        {activeWorktree && selectedTab && !['json-claude', 'agent', 'shell', 'file', 'diff', 'review', 'summary'].includes(selectedTab.type) && (
           <NonRunnablePlaceholder tab={selectedTab} />
         )}
         {activeWorktree && !selectedTab && <Empty message="This worktree has no tabs yet. Open it on desktop to spawn one." />}
@@ -452,6 +456,7 @@ function TabIcon({ client, tab, worktreePath }: { client: NessClient; tab: Termi
   if (tab.type === 'diff') return <FileDiff color={c.dim} size={12} />
   if (tab.type === 'file') return <FileText color={c.dim} size={12} />
   if (tab.type === 'browser') return <Globe color={c.dim} size={12} />
+  if (tab.type === 'summary') return <ScrollText color={c.dim} size={12} />
   // WorktreeTabRows' kind icon: the review's status, or a plain checklist.
   if (tab.type === 'review') return <ReviewStatusIcon client={client} worktreePath={worktreePath} size={12} showNone />
   return null

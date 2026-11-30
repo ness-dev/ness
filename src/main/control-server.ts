@@ -17,6 +17,7 @@ import type {
   ReviewSide,
   ReviewVerdict
 } from '../shared/state/reviews'
+import type { WorktreeSummary } from '../shared/state/summaries'
 import type { SubmitReviewResult } from './review-service'
 import type { NotifyMode } from '../shared/state/subscriptions'
 import type { Subscriber } from '../shared/subscribers'
@@ -176,6 +177,12 @@ export interface SubscriptionQueries {
   recordOrigin: (worktreePath: string, creator: { worktreePath: string; tabId: string }) => void
 }
 
+/** The caller's own worktree's Summary tab. */
+export interface SummaryQueries {
+  get: (worktreePath: string) => WorktreeSummary | null
+  write: (worktreePath: string, callerTabId: string, markdown: string) => Promise<WorktreeSummary>
+}
+
 /** Review viewer comments + submissions for the caller's own worktree.
  *  Every author identity is derived from the caller's terminal id. */
 export interface ReviewQueries {
@@ -283,6 +290,7 @@ export interface ControlServerDeps {
   /** Branch, PR, commits and uncommitted files of one worktree. */
   getWorktreeDetail: (worktreePath: string) => Promise<Record<string, unknown>>
   reviews: ReviewQueries
+  summary: SummaryQueries
   /** Chat tabs of a worktree, most recently active first — the only tabs
    *  reviews and tab messages can be delivered to. */
   listChatTabs: (worktreePath: string) => ChatTabInfo[]
@@ -1244,6 +1252,29 @@ async function handleRequest(
     res.writeHead(404)
     res.end('review endpoint not found')
     return
+  }
+
+  // write_summary / get_summary — always the caller's own worktree, and
+  // the author is the calling tab.
+  if (path === '/summary') {
+    const { scope, terminalId } = resolveScope(req, deps)
+    if (!terminalId) {
+      return sendJson(res, 400, { error: 'X-Harness-Terminal-Id header required' })
+    }
+    if (!scope) {
+      return sendJson(res, 404, { error: 'caller terminal is not associated with a worktree' })
+    }
+    if (req.method === 'GET') {
+      return sendJson(res, 200, { summary: deps.summary.get(scope.worktreePath) })
+    }
+    if (req.method === 'POST') {
+      const body = await readJson(req)
+      const markdown = typeof body.markdown === 'string' ? body.markdown.trim() : ''
+      if (!markdown) return sendJson(res, 400, { error: 'markdown required' })
+      const summary = await deps.summary.write(scope.worktreePath, terminalId, markdown)
+      log('control', `summary ${scope.worktreePath} (${summary.markdown.length} chars)`)
+      return sendJson(res, 200, { summary })
+    }
   }
 
   // send_message — deliver a message into another worktree's agent chat.

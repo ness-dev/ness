@@ -22,6 +22,7 @@ import {
 import type { CostsState } from '../shared/state/costs'
 import type { SnoozeEntry } from '../shared/state/snooze'
 import type { WorktreeReview } from '../shared/state/reviews'
+import type { WorktreeSummary } from '../shared/state/summaries'
 import type { WorktreeSubscription } from '../shared/state/subscriptions'
 import type { WorktreeOrigin } from '../shared/state/origins'
 import type { PreventSleepMode } from '../shared/state/settings'
@@ -421,6 +422,9 @@ export interface Config {
   // Review viewer comments keyed by worktree path (the `reviews` slice's
   // byPath). Pruned when a worktree is removed.
   reviews?: Record<string, WorktreeReview>
+  // Agent-written Summary tab contents keyed by worktree path (the
+  // `summaries` slice's byPath). Pruned when a worktree is removed.
+  summaries?: Record<string, WorktreeSummary>
   // Agent-to-worktree progress subscriptions (the `subscriptions` slice).
   // Pruned when either end's worktree is removed.
   worktreeSubscriptions?: WorktreeSubscription[]

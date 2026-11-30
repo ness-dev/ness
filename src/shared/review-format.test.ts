@@ -99,8 +99,14 @@ describe('formatReviewSubmission', () => {
   })
 
   it('omits the comment section when none are left', () => {
-    expect(formatReviewSubmission({ ...sub, verdict: 'approve', summary: '' }, [])).toBe(
-      'Verdict: Approved'
+    expect(formatReviewSubmission({ ...sub, verdict: 'comment', summary: '' }, [])).toBe(
+      'Verdict: Comment'
     )
+  })
+
+  it('asks the author for a summary on approval', () => {
+    const out = formatReviewSubmission({ ...sub, verdict: 'approve', summary: '' }, [])
+    expect(out.startsWith('Verdict: Approved\n\n')).toBe(true)
+    expect(out).toMatch(/write_summary/)
   })
 })

@@ -78,5 +78,12 @@ export function formatReviewSubmission(
   if (count > 0) {
     out.push('', `${count} open comment${count === 1 ? '' : 's'}:`, ...lines)
   }
+  if (submission.verdict === 'approve') {
+    out.push(
+      '',
+      'Once anything above is addressed and CI is green, call write_summary so the user can see ' +
+        "what you built in this worktree's Summary tab."
+    )
+  }
   return out.join('\n')
 }

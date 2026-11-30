@@ -22,7 +22,7 @@ export type AgentKind = 'claude' | 'codex' | 'cursor'
 
 export interface TerminalTab {
   id: string
-  type: 'agent' | 'shell' | 'diff' | 'file' | 'browser' | 'json-claude' | 'review'
+  type: 'agent' | 'shell' | 'diff' | 'file' | 'browser' | 'json-claude' | 'review' | 'summary'
   label: string
   /** User-defined override for `label`. When set (non-empty after trim),
    *  the tab renders this instead of the auto-derived label. Cleared

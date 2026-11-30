@@ -80,6 +80,7 @@ export type WorktreeScopedMethod =
   | 'panesMoveTabToPane'
   | 'panesOpenFile'
   | 'panesOpenReview'
+  | 'panesOpenSummary'
   | 'panesRenameTab'
   | 'panesReorderTabs'
   | 'panesRestartAgentTab'

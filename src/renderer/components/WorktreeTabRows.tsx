@@ -1,5 +1,5 @@
 import { memo, useMemo } from 'react'
-import { FileText, GitCompare, Globe, Loader2, SquareTerminal } from 'lucide-react'
+import { FileText, GitCompare, Globe, Loader2, ScrollText, SquareTerminal } from 'lucide-react'
 import { getLeaves, type TerminalTab } from '../../shared/state/terminals'
 import { useAppStateFor, useShellActivity, useTerminalStatus } from '../store'
 import { STATUS_LABELS } from '../worktree-row-style'
@@ -103,6 +103,8 @@ function TabKindIcon({ tab, worktreePath }: { tab: TerminalTab; worktreePath: st
       return <FileText className={cls} />
     case 'review':
       return <ReviewStatusIcon worktreePath={worktreePath} className={cls} />
+    case 'summary':
+      return <ScrollText className={cls} />
   }
 }
 

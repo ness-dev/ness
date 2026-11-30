@@ -568,6 +568,22 @@ describe('mcp-bridge review tools', () => {
     expect(names).toContain('submit_review')
   })
 
+  it('write_summary posts the markdown and get_summary reads it back', async () => {
+    await start((req, body, res) => {
+      if (req.method === 'POST') return json(res, 200, { summary: { markdown: body.markdown } })
+      return json(res, 200, { summary: { markdown: '# Done' } })
+    })
+    const empty = await callTool('write_summary', { markdown: '  ' })
+    expect(empty.result.isError).toBe(true)
+    const w = await callTool('write_summary', { markdown: '# Done' })
+    expect(w.result.isError).toBeFalsy()
+    expect(w.result.content[0].text).toMatch(/Summary saved/)
+    const post = stub.captured.find((c) => c.url === '/summary' && c.method === 'POST')
+    expect(post.body).toEqual({ markdown: '# Done' })
+    const g = await callTool('get_summary', {})
+    expect(g.result.content[0].text).toBe('# Done')
+  })
+
   it('add_review_comment forwards to POST /reviews/comments', async () => {
     await start((req, body, res) =>
       json(res, 200, { comment: { id: 'c-1', file: body.file, line: body.line, side: 'new' } })

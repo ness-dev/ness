@@ -1,5 +1,5 @@
 import { useEffect, useRef, useCallback, useState, useMemo } from 'react'
-import { X, SquareTerminal, Sparkles, Loader2, Globe, Users, ChevronLeft, ChevronRight, ChevronDown } from 'lucide-react'
+import { X, SquareTerminal, Sparkles, Loader2, Globe, Users, ChevronLeft, ChevronRight, ChevronDown, ScrollText } from 'lucide-react'
 import {
   SortableContext,
   horizontalListSortingStrategy,
@@ -309,6 +309,8 @@ function SortableTab({ tab, worktreePath, isActive, showClose, onSelect, onClose
         )
       ) : tab.type === 'review' ? (
         <ReviewStatusIcon worktreePath={worktreePath} className="icon-xs" hideWhenNone />
+      ) : tab.type === 'summary' ? (
+        <ScrollText className="icon-xs text-success" />
       ) : tab.type !== 'diff' && tab.type !== 'file' ? (
         <span className={`w-1.5 h-1.5 rounded-full ${TAB_STATUS_DOT[status]}`} />
       ) : null}

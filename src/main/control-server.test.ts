@@ -123,6 +123,16 @@ const reviews = {
   }))
 }
 
+const summary = {
+  get: vi.fn<ControlServerDeps['summary']['get']>(() => null),
+  write: vi.fn<ControlServerDeps['summary']['write']>(async (_wt, tabId, markdown) => ({
+    markdown,
+    authorTabId: tabId,
+    createdAt: 1,
+    updatedAt: 1
+  }))
+}
+
 const CALLER_TERMINAL = 'terminal-abc'
 const CALLER_WORKTREE = '/repo/wt/callers-tree'
 const EXPLICIT_WORKTREE = '/repo/wt/other'
@@ -278,6 +288,7 @@ const deps: ControlServerDeps = {
   subscriptions,
   getWorktreeDetail: async (path) => ({ worktreePath: path, branch: 'b' }),
   reviews,
+  summary,
   listChatTabs: (path) => tabsByWorktree[path] ?? [],
   renameBranch: (worktreePath, newBranch) => renameBranch(worktreePath, newBranch)
 }
@@ -1385,5 +1396,27 @@ describe('control-server POST /projects and POST /repos', () => {
   it('requires an absolute path', async () => {
     expect((await call('POST', '/repos', {})).json.error).toMatch(/path is required/)
     expect((await call('POST', '/repos', { path: 'rel' })).json.error).toMatch(/absolute/)
+  })
+})
+
+describe('/summary', () => {
+  it('writes the caller worktree summary as the calling tab', async () => {
+    const r = await call('POST', '/summary', { markdown: '  # Done  ' })
+    expect(r.status).toBe(200)
+    expect(summary.write).toHaveBeenCalledWith(CALLER_WORKTREE, CALLER_TERMINAL, '# Done')
+    expect((r.json.summary as { authorTabId: string }).authorTabId).toBe(CALLER_TERMINAL)
+  })
+
+  it('rejects an empty summary', async () => {
+    const r = await call('POST', '/summary', { markdown: '   ' })
+    expect(r.status).toBe(400)
+    expect(r.json.error).toMatch(/markdown required/)
+  })
+
+  it('reads the current summary', async () => {
+    summary.get.mockReturnValueOnce({ markdown: 'x', authorTabId: 't', createdAt: 1, updatedAt: 2 })
+    const r = await get('/summary', { 'X-Harness-Terminal-Id': CALLER_TERMINAL })
+    expect(r.status).toBe(200)
+    expect((r.json.summary as { markdown: string }).markdown).toBe('x')
   })
 })
