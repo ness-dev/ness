@@ -226,7 +226,10 @@ export class InboxDeriver {
    *  shows as already seen, so turning the inbox on (or adding a repo)
    *  doesn't light the bell for a backlog of old merges and red builds.
    *  Only events that arrive after this count. Scoped to the paths the
-   *  event names; worktrees that already have a mark are left alone. */
+   *  event names; worktrees that already have a mark are left alone.
+   *  The inbox treats "no mark" as "nothing new", so any future way of
+   *  setting PR status that bypasses prs/* events must seed here too, or
+   *  its worktrees will never show a PR row. */
   private seedPrSeen(paths: string[]): void {
     const state = this.store.getSnapshot().state
     const seed: Record<string, string> = {}
