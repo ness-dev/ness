@@ -207,10 +207,10 @@ export function WorktreePicker({
     },
     onWorktreePress: (row) => {
       const show = !tabsShown(row)
+      // Focus stays put: the row's project is already expanded (focused or
+      // pinned open), and moving focus would fold the others under the
+      // user's finger.
       setTabOverrides((o) => ({ ...o, [row.path]: show }))
-      // The revealed worktree becomes the picker's focus, so its project
-      // stays the expanded one.
-      if (show) setFocusPath(row.path)
     },
     tabsShown,
     activeTabId,
@@ -826,11 +826,15 @@ function PhantomRow({ pr, showRepo }: { pr: AssignedPR; showRepo: boolean }) {
 function RowTabs({ row, ctx }: { row: WorktreeRowModel; ctx: Ctx }) {
   if (!ctx.tabsShown(row)) return null
   const client = clientFor(ctx, row.path)
-  if (!client) return null
+  const name = row.alias ?? row.worktree.branch
+  // No client (its backend went away): no tabs to list, but it can still
+  // be opened.
+  if (!client) return <OpenLeaf path={row.path} name={name} onOpen={ctx.onSelect} />
   return (
     <NestedTabs
       client={client}
       path={row.path}
+      name={name}
       activeTabId={ctx.activeWorktreeId === row.path ? ctx.activeTabId : null}
       onSelectTab={ctx.onSelectTab}
       onOpen={ctx.onSelect}
@@ -843,10 +847,13 @@ const NestedTabs = memo(function NestedTabs({
   path,
   activeTabId,
   onSelectTab,
-  onOpen
+  onOpen,
+  name
 }: {
   client: NessClient
   path: string
+  /** The row's label, for the no-tabs leaf's VoiceOver label. */
+  name: string
   activeTabId: string | null
   onSelectTab: (path: string, tabId: string) => void
   /** Must be stable too: the leaf a worktree with no tabs gets. */
@@ -857,23 +864,7 @@ const NestedTabs = memo(function NestedTabs({
   const tree = useNess(client, (st) => st.terminals.panes[path])
   const entries = useMemo(() => worktreeTabEntries(tree), [tree])
   const [showAll, setShowAll] = useState(false)
-  // Picking a tab is what opens a worktree from the drawer; with none to
-  // pick, this leaf stands in for one. The worktree screen offers + chat.
-  if (entries.length === 0) {
-    return (
-      <Pressable
-        onPress={() => onOpen(path)}
-        accessibilityRole="button"
-        accessibilityLabel="No tabs. Open worktree"
-        accessibilityHint="Opens this worktree"
-        style={({ pressed }) => [s.tabRow, { marginBottom: 4 }, pressed && { backgroundColor: c.panelRaised }]}
-      >
-        <Text style={s.faintXs}>No tabs ·</Text>
-        <Text style={{ fontSize: fs.sm, color: c.accent }}>Open</Text>
-        <ChevronRight color={c.accent} size={12} />
-      </Pressable>
-    )
-  }
+  if (entries.length === 0) return <OpenLeaf path={path} name={name} onOpen={onOpen} />
   const { shown, hidden } = showAll ? { shown: entries, hidden: 0 } : visibleTabEntries(entries, activeTabId)
   return (
     <View style={{ paddingBottom: 4 }}>
@@ -895,6 +886,25 @@ const NestedTabs = memo(function NestedTabs({
     </View>
   )
 })
+
+/** Picking a tab is what opens a worktree from the drawer; with none to
+ *  pick, this leaf stands in for one. The worktree screen offers + chat. */
+function OpenLeaf({ path, name, onOpen }: { path: string; name: string; onOpen: (path: string) => void }) {
+  return (
+    <Pressable
+      onPress={() => onOpen(path)}
+      accessibilityRole="button"
+      // Named, so it reads on its own in the rotor / Switch Control.
+      accessibilityLabel={`No tabs. Open ${name}`}
+      accessibilityHint="Opens this worktree"
+      style={({ pressed }) => [s.tabRow, { marginBottom: 4 }, pressed && { backgroundColor: c.panelRaised }]}
+    >
+      <Text style={s.faintXs}>No tabs ·</Text>
+      <Text style={{ fontSize: fs.sm, color: c.accent }}>Open</Text>
+      <ChevronRight color={c.accent} size={12} />
+    </Pressable>
+  )
+}
 
 const NestedTabRow = memo(function NestedTabRow({
   client,

@@ -142,4 +142,10 @@ describe('showsNestedTabs (desktop selected mode)', () => {
   it("a tap can hide the active worktree's tabs too", () => {
     expect(shown('/r/a-wt/feat', '/r/a-wt/feat', {}, { '/r/a-wt/feat': false })).toEqual(['/r/a'])
   })
+  it('revealing a row in a pinned project needs no focus move, so the focused project stays expanded', () => {
+    const scope = applyProjectAccordion(base, null, {}).sections.find((s) => s.homes[0]?.path === '/r/b')!.scope
+    const m = applyProjectAccordion(base, '/r/a-wt/feat', { [scope]: true })
+    expect(m.sections.every((s) => !s.collapsed)).toBe(true)
+    expect(shown('/r/a-wt/feat', '/r/a-wt/feat', { [scope]: true }, { '/r/b-wt/fix': true })).toEqual(['/r/a', '/r/a-wt/feat', '/r/b', '/r/b-wt/fix'])
+  })
 })
