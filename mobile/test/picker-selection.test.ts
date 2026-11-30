@@ -1,29 +1,33 @@
 import { describe, expect, it } from 'vitest'
 import { applyProjectAccordion, buildWorktreeListBase } from '../../src/renderer/worktree-list-model'
 import type { Worktree } from '../../src/shared/state/worktrees'
-import { projectRowA11y, projectTap } from '../src/picker-selection'
+import { applyFolds, projectRowA11y, projectTap, worktreeRowA11y } from '../src/picker-selection'
 
 describe('projectTap', () => {
-  it('expands a collapsed project, without opening it', () => {
-    expect(projectTap({ unified: false, collapsed: true }, '/r/a')).toEqual({ kind: 'focus', path: '/r/a' })
+  it('expands a collapsed project, focusing its main', () => {
+    expect(projectTap({ scope: 'a', unified: false, collapsed: true }, '/r/a')).toEqual({ kind: 'expand', path: '/r/a', scope: 'a' })
   })
-  it('opens main on a tap on an expanded project', () => {
-    expect(projectTap({ unified: false, collapsed: false }, '/r/a')).toEqual({ kind: 'open', path: '/r/a' })
+  it('folds an expanded project — never opens main', () => {
+    expect(projectTap({ scope: 'a', unified: false, collapsed: false }, '/r/a')).toEqual({ kind: 'collapse', scope: 'a' })
   })
-  it('opens straight away in the unified list, which never collapses', () => {
-    expect(projectTap({ unified: true, collapsed: false }, '/r/a')).toEqual({ kind: 'open', path: '/r/a' })
+  it('in the unified list, a project row is a plain row: it toggles its tabs', () => {
+    expect(projectTap({ scope: 'u', unified: true, collapsed: false }, '/r/a')).toEqual({ kind: 'worktree', path: '/r/a' })
   })
 })
 
-describe('projectRowA11y', () => {
-  it('a collapsed project reads collapsed, and its hint says it expands', () => {
-    expect(projectRowA11y({ unified: false, collapsed: true })).toEqual({ expanded: false, hint: 'Shows its worktrees' })
+describe('row accessibility', () => {
+  it('a collapsed project reads collapsed, and its hint says it shows its worktrees', () => {
+    expect(projectRowA11y({ scope: 'a', unified: false, collapsed: true }, false)).toEqual({ expanded: false, hint: 'Shows its worktrees' })
   })
-  it('an expanded project reads expanded, and its hint says it opens main', () => {
-    expect(projectRowA11y({ unified: false, collapsed: false })).toEqual({ expanded: true, hint: 'Opens main' })
+  it('an expanded project reads expanded, and its hint says it hides them', () => {
+    expect(projectRowA11y({ scope: 'a', unified: false, collapsed: false }, true)).toEqual({ expanded: true, hint: 'Hides its worktrees' })
   })
-  it('a unified-list project has no expanded state', () => {
-    expect(projectRowA11y({ unified: true, collapsed: false }).expanded).toBeUndefined()
+  it('a unified-list project reads like a worktree row', () => {
+    expect(projectRowA11y({ scope: 'u', unified: true, collapsed: false }, false)).toEqual({ expanded: false, hint: 'Shows its tabs' })
+  })
+  it('a worktree row says whether its tabs are listed', () => {
+    expect(worktreeRowA11y(false)).toEqual({ expanded: false, hint: 'Shows its tabs' })
+    expect(worktreeRowA11y(true)).toEqual({ expanded: true, hint: 'Hides its tabs' })
   })
 })
 
@@ -59,33 +63,50 @@ describe('picker focus through applyProjectAccordion', () => {
   } as Parameters<typeof buildWorktreeListBase>[0])
   const byRepo = (m: ReturnType<typeof applyProjectAccordion>, root: string) => m.sections.find((s) => s.homes[0]?.worktree.repoRoot === root)!
 
-  it('starts with the current project expanded; first tap on another expands it, second opens it', () => {
+  it('starts with the current project expanded; a tap on another expands it, a second folds it', () => {
     let focus = '/r/a-wt/feat'
-    let m = applyProjectAccordion(base, focus, {})
-    expect(byRepo(m, '/r/a').collapsed).toBe(false)
-    expect(byRepo(m, '/r/b').collapsed).toBe(true)
+    let folded: Record<string, boolean> = {}
+    const model = () => applyFolds(applyProjectAccordion(base, focus, {}), folded)
+    expect(byRepo(model(), '/r/a').collapsed).toBe(false)
+    expect(byRepo(model(), '/r/b').collapsed).toBe(true)
 
-    const first = projectTap(byRepo(m, '/r/b'), '/r/b')
-    expect(first.kind).toBe('focus')
+    const first = projectTap(byRepo(model(), '/r/b'), '/r/b')
+    expect(first.kind).toBe('expand')
+    if (first.kind !== 'expand') return
     focus = first.path
-    m = applyProjectAccordion(base, focus, {})
-    expect(byRepo(m, '/r/b').collapsed).toBe(false)
-    expect(byRepo(m, '/r/a').collapsed).toBe(true)
+    expect(byRepo(model(), '/r/b').collapsed).toBe(false)
+    expect(byRepo(model(), '/r/a').collapsed).toBe(true)
 
-    expect(projectTap(byRepo(m, '/r/b'), '/r/b')).toEqual({ kind: 'open', path: '/r/b' })
+    const second = projectTap(byRepo(model(), '/r/b'), '/r/b')
+    expect(second).toEqual({ kind: 'collapse', scope: byRepo(model(), '/r/b').scope })
+    if (second.kind !== 'collapse') return
+    folded = { [second.scope]: true }
+    expect(byRepo(model(), '/r/b').collapsed).toBe(true)
+
+    // And a third expands it again.
+    const third = projectTap(byRepo(model(), '/r/b'), '/r/b')
+    expect(third.kind).toBe('expand')
+    if (third.kind !== 'expand') return
+    folded = { [third.scope]: false }
+    expect(byRepo(model(), '/r/b').collapsed).toBe(false)
   })
 
-  it('a pinned-open project is already expanded, so the first tap opens it', () => {
-    const m = applyProjectAccordion(base, '/r/a-wt/feat', { [byRepo(applyProjectAccordion(base, null, {}), '/r/b').scope]: true })
-    expect(byRepo(m, '/r/b').collapsed).toBe(false)
-    expect(projectTap(byRepo(m, '/r/b'), '/r/b')).toEqual({ kind: 'open', path: '/r/b' })
+  it('a pinned-open project can be folded for now', () => {
+    const scope = byRepo(applyProjectAccordion(base, null, {}), '/r/b').scope
+    const pinned = applyProjectAccordion(base, '/r/a-wt/feat', { [scope]: true })
+    expect(byRepo(pinned, '/r/b').collapsed).toBe(false)
+    expect(projectTap(byRepo(pinned, '/r/b'), '/r/b')).toEqual({ kind: 'collapse', scope })
+    expect(byRepo(applyFolds(pinned, { [scope]: true }), '/r/b').collapsed).toBe(true)
   })
 
-  it('with no focus nothing collapses, so the first tap on any project opens it', () => {
+  it('with no focus nothing collapses, so a tap on any project folds it', () => {
     const m = applyProjectAccordion(base, null, {})
-    for (const root of ['/r/a', '/r/b']) {
-      expect(byRepo(m, root).collapsed).toBe(false)
-      expect(projectTap(byRepo(m, root), root)).toEqual({ kind: 'open', path: root })
-    }
+    for (const root of ['/r/a', '/r/b']) expect(projectTap(byRepo(m, root), root).kind).toBe('collapse')
+  })
+
+  it('applyFolds keeps the model when nothing is folded', () => {
+    const m = applyProjectAccordion(base, '/r/a-wt/feat', {})
+    expect(applyFolds(m, {})).toBe(m)
+    expect(applyFolds(m, { [byRepo(m, '/r/a').scope]: false })).toBe(m)
   })
 })

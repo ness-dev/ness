@@ -5,14 +5,22 @@ import type { PtyStatus, TerminalTab } from '../../src/shared/state/terminals'
 import type { WorktreeTabEntry } from '../../src/renderer/worktree-tab-entries'
 import { homeShowsTabs, type WorktreeListModel, type WorktreeRowModel } from '../../src/renderer/worktree-list-model'
 
-/** Which rows list their tabs: the desktop's 'selected' mode
- *  (WorktreeList.tsx showTabsFor). The active worktree, plus the main of
+/** Which rows list their tabs. By default the desktop's 'selected' mode
+ *  (WorktreeList.tsx showTabsFor): the active worktree, plus the main of
  *  the project you're in and of every pinned-open project. The picker's
  *  model is built around its focus, so after a tap on another project
- *  "the project you're in" is that one, and its main's chats are one tap
- *  away. Other worktrees stay single rows. */
-export function showsNestedTabs(model: WorktreeListModel, row: WorktreeRowModel, activeWorktreeId: string | null): boolean {
+ *  "the project you're in" is that one, and its main's tabs are one tap
+ *  away. A tap on a row (picker-selection.ts) records an override here,
+ *  revealing or hiding that row's tabs. */
+export function showsNestedTabs(
+  model: WorktreeListModel,
+  row: WorktreeRowModel,
+  activeWorktreeId: string | null,
+  overrides: Readonly<Record<string, boolean>> = {}
+): boolean {
   if (row.deleting) return false
+  const override = overrides[row.path]
+  if (override !== undefined) return override
   return row.path === activeWorktreeId || homeShowsTabs(model, row)
 }
 

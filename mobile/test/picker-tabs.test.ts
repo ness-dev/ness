@@ -117,10 +117,10 @@ describe('showsNestedTabs (desktop selected mode)', () => {
     assignOrdinals: false
   } as Parameters<typeof buildWorktreeListBase>[0])
   const rows = (m: ReturnType<typeof applyProjectAccordion>) => m.sections.flatMap((s) => s.groups.flatMap((g) => g.rows))
-  const shown = (focus: string | null, active: string | null, pinned: Record<string, boolean> = {}) => {
+  const shown = (focus: string | null, active: string | null, pinned: Record<string, boolean> = {}, overrides: Record<string, boolean> = {}) => {
     const m = applyProjectAccordion(base, focus, pinned)
     return rows(m)
-      .filter((r) => showsNestedTabs(m, r, active))
+      .filter((r) => showsNestedTabs(m, r, active, overrides))
       .map((r) => r.path)
       .sort()
   }
@@ -134,5 +134,18 @@ describe('showsNestedTabs (desktop selected mode)', () => {
   it('a pinned-open project lists its main', () => {
     const scope = applyProjectAccordion(base, null, {}).sections.find((s) => s.homes[0]?.path === '/r/b')!.scope
     expect(shown('/r/a-wt/feat', '/r/a-wt/feat', { [scope]: true })).toEqual(['/r/a', '/r/a-wt/feat', '/r/b'])
+  })
+  it("a tap reveals another worktree's tabs, and a second hides them", () => {
+    expect(shown('/r/a-wt/other', '/r/a-wt/feat', {}, { '/r/a-wt/other': true })).toEqual(['/r/a', '/r/a-wt/feat', '/r/a-wt/other'])
+    expect(shown('/r/a-wt/other', '/r/a-wt/feat', {}, { '/r/a-wt/other': false })).toEqual(['/r/a', '/r/a-wt/feat'])
+  })
+  it("a tap can hide the active worktree's tabs too", () => {
+    expect(shown('/r/a-wt/feat', '/r/a-wt/feat', {}, { '/r/a-wt/feat': false })).toEqual(['/r/a'])
+  })
+  it('revealing a row in a pinned project needs no focus move, so the focused project stays expanded', () => {
+    const scope = applyProjectAccordion(base, null, {}).sections.find((s) => s.homes[0]?.path === '/r/b')!.scope
+    const m = applyProjectAccordion(base, '/r/a-wt/feat', { [scope]: true })
+    expect(m.sections.every((s) => !s.collapsed)).toBe(true)
+    expect(shown('/r/a-wt/feat', '/r/a-wt/feat', { [scope]: true }, { '/r/b-wt/fix': true })).toEqual(['/r/a', '/r/a-wt/feat', '/r/b', '/r/b-wt/fix'])
   })
 })
