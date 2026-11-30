@@ -8,7 +8,7 @@
 // One addition over the web picker: with more than one backend enabled,
 // rows show the desktop sidebar's origin badge (Server icon + host label),
 // which the web's single-backend picker never needs.
-import { memo, useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react'
+import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react'
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native'
 import {
   AlarmClock,
@@ -51,6 +51,7 @@ import { tokenColor, tw } from '../tw'
 import { Pulse, Spin } from './Spin'
 import { ReviewStatusGlyph } from '../review/ReviewStatusIcon'
 import { reviewIconSpec, worktreeReviewStatus } from '../review/review-model'
+import { openScrollTarget } from '../picker-scroll'
 import { applyFolds, projectRowA11y, projectTap, worktreeRowA11y } from '../picker-selection'
 import { nestedTabA11yLabel, nestedTabStatus, showsNestedTabs, visibleTabEntries } from '../picker-tabs'
 import { useNess, type NessClient } from '../ness'
@@ -182,6 +183,46 @@ export function WorktreePicker({
   }
   const needsYou = inboxModel.needsYou.length
 
+  // Opening the drawer jumps the list to the active worktree once, if it's
+  // out of view (picker-scroll.ts). The active Block reports itself through
+  // ActiveBlockContext; the jump is tried as each measurement lands, and the
+  // window closes shortly after the list first lays out, so expanding rows
+  // later never re-scrolls.
+  type HostView = React.ComponentRef<typeof View>
+  const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null)
+  const contentRef = useRef<HostView>(null)
+  const activeBlock = useRef<HostView | null>(null)
+  const viewportH = useRef(0)
+  const contentH = useRef(0)
+  const openScrollDone = useRef(false)
+  const tryOpenScroll = useCallback(() => {
+    const node = activeBlock.current
+    const content = contentRef.current
+    if (openScrollDone.current || !node || !content || viewportH.current <= 0 || contentH.current <= 0) return
+    node.measureLayout(content, (_x, y, _w, h) => {
+      if (openScrollDone.current) return
+      openScrollDone.current = true
+      const to = openScrollTarget({ rowTop: y, rowHeight: h, viewportHeight: viewportH.current, contentHeight: contentH.current })
+      if (to !== null) scrollRef.current?.scrollTo({ y: to, animated: false })
+    })
+  }, [])
+  const onActiveBlock = useCallback(
+    (node: HostView | null) => {
+      activeBlock.current = node
+      tryOpenScroll()
+    },
+    [tryOpenScroll]
+  )
+  const closeWindow = useRef<ReturnType<typeof setTimeout> | null>(null)
+  useEffect(() => () => {
+    if (closeWindow.current) clearTimeout(closeWindow.current)
+  }, [])
+  const onContentLayout = (height: number) => {
+    contentH.current = height
+    tryOpenScroll()
+    closeWindow.current ??= setTimeout(() => (openScrollDone.current = true), 400)
+  }
+
   const ctx: Ctx = {
     fleet,
     merged,
@@ -259,20 +300,34 @@ export function WorktreePicker({
           <Settings color={c.dim} size={16} />
         </IconBtn>
       </View>
-      <ScrollView contentContainerStyle={{ paddingVertical: 6, paddingBottom: 40 }} stickyHeaderIndices={undefined} keyboardShouldPersistTaps="handled">
+      <ScrollView
+        ref={scrollRef}
+        contentContainerStyle={{ paddingVertical: 6, paddingBottom: 40 }}
+        keyboardShouldPersistTaps="handled"
+        onLayout={(e) => {
+          viewportH.current = e.nativeEvent.layout.height
+          tryOpenScroll()
+        }}
+      >
         {entries.length === 0 && <Connecting clients={fleet.getClients()} onOpenBackends={onOpenBackends} inline />}
         {view === 'inbox' && entries.length > 0 && (
           <InboxList model={inboxModel} activeWorktreeId={activeWorktreeId} activeTabId={activeTabId} onOpen={onOpenInboxItem} />
         )}
-        {view === 'projects' && model.sections.map((section, i) => {
-          const prev = model.sections[i - 1]
-          const gap = !prev ? 0 : !prev.unified && !prev.collapsed && !prev.holdsActive ? 12 : 6
-          return (
-            <View key={section.scope} style={{ marginTop: gap }}>
-              <Section section={section} ctx={ctx} showRepoLabels={model.showRepoLabels} />
-            </View>
-          )
-        })}
+        {view === 'projects' && (
+          <View ref={contentRef} onLayout={(e) => onContentLayout(e.nativeEvent.layout.height)}>
+            <ActiveBlockContext.Provider value={onActiveBlock}>
+              {model.sections.map((section, i) => {
+                const prev = model.sections[i - 1]
+                const gap = !prev ? 0 : !prev.unified && !prev.collapsed && !prev.holdsActive ? 12 : 6
+                return (
+                  <View key={section.scope} style={{ marginTop: gap }}>
+                    <Section section={section} ctx={ctx} showRepoLabels={model.showRepoLabels} />
+                  </View>
+                )
+              })}
+            </ActiveBlockContext.Provider>
+          </View>
+        )}
       </ScrollView>
       <ActionSheet sheet={sheet} onClose={() => setSheet(null)} />
     </View>
@@ -398,10 +453,17 @@ function GroupHeader({ label, count, collapsed, onPress }: { label: string; coun
   )
 }
 
+/** Where the active Block reports itself, for the open scroll. */
+const ActiveBlockContext = createContext<((node: React.ComponentRef<typeof View> | null) => void) | null>(null)
+
 /** RowBlock: mx-1.5 rounded-md, bg-surface when active, /50 for context. */
 function Block({ active, context, children }: { active: boolean; context?: boolean; children: ReactNode }) {
+  const report = useContext(ActiveBlockContext)
+  const ref = useRef<React.ComponentRef<typeof View>>(null)
   return (
     <View
+      ref={active ? ref : undefined}
+      onLayout={active && report ? () => report(ref.current) : undefined}
       style={{
         marginHorizontal: 6,
         borderRadius: 6,
@@ -1040,7 +1102,9 @@ function IconBtn({ label, onPress, disabled, active, children }: { label: string
 }
 
 const s = themed(() => StyleSheet.create({
-  sheet: { flex: 1, backgroundColor: c.app },
+  // The desktop sidebar's bg-panel, which the current project's well
+  // (bg-well, = app) is recessed against.
+  sheet: { flex: 1, backgroundColor: c.panel },
   // bg-well py-1
   panel: { backgroundColor: c.well, paddingVertical: 4 },
   head: { flexDirection: 'row', alignItems: 'center', paddingLeft: 12, paddingRight: 4, borderBottomWidth: 1, borderColor: c.border, backgroundColor: c.panel },
@@ -1048,7 +1112,7 @@ const s = themed(() => StyleSheet.create({
   icon44: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 4 },
   dimText: { color: c.dim, fontSize: fs.sm },
   faintXs: { color: c.faint, fontSize: fs.xs },
-  groupHead: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 12, minHeight: 44, backgroundColor: alpha(c.app, 0.95) },
+  groupHead: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 12, minHeight: 44 },
   projectRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 8, minHeight: 56, paddingVertical: 10, borderRadius: 6 },
   projectName: { color: c.fgBright, fontSize: 16, fontWeight: '600', flexShrink: 1 },
   branchPill: { maxWidth: '50%', backgroundColor: c.surface, borderRadius: 3, paddingHorizontal: 4, fontSize: fs.xs, color: c.dim, fontFamily: mono },
