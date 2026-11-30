@@ -30,6 +30,8 @@ import { Connecting } from '../components/Connecting'
 import { Empty } from '../components/Empty'
 import { TerminalView } from '../terminal/TerminalView'
 import { ViewerTab } from '../viewer/ViewerTab'
+import { ReviewTab } from '../review/ReviewTab'
+import { useFollowOpenedReview } from '../viewer/open-tab'
 import { DemoBadge, DemoMenu } from '../demo/DemoUI'
 
 export function WorktreeScreen({ wtPath, tabParam }: { wtPath: string; tabParam?: string }) {
@@ -71,6 +73,7 @@ export function WorktreeScreen({ wtPath, tabParam }: { wtPath: string; tabParam?
   }, [activeWorktree?.path, client])
 
   const tabs = activeWorktree ? merged.tabsByWorktree[activeWorktree.path] ?? [] : []
+  useFollowOpenedReview(client?.id ?? null, activeWorktree?.path ?? null, tabs)
   const selectedTabId = useSelectedTabId(activeWorktree?.path ?? null, tabs)
   const selectedTab = tabs.find((t) => t.id === selectedTabId) ?? null
 
@@ -248,6 +251,7 @@ export function WorktreeScreen({ wtPath, tabParam }: { wtPath: string; tabParam?
                   key={tab.id}
                   client={client}
                   tab={tab}
+                  worktreePath={wtPath}
                   active={tab.id === selectedTabId}
                   onSelect={() => handleSelectTab(tab.id)}
                   onLayout={(x, w) => (tabLayouts.current[tab.id] = { x, w })}
@@ -318,7 +322,10 @@ export function WorktreeScreen({ wtPath, tabParam }: { wtPath: string; tabParam?
         {activeWorktree && client && selectedTab && (selectedTab.type === 'file' || selectedTab.type === 'diff') && (
           <ViewerTab key={`${client.id}:${selectedTab.id}`} client={client} worktreePath={activeWorktree.path} tab={selectedTab} />
         )}
-        {activeWorktree && selectedTab && !['json-claude', 'agent', 'shell', 'file', 'diff'].includes(selectedTab.type) && (
+        {activeWorktree && client && selectedTab && selectedTab.type === 'review' && (
+          <ReviewTab key={`${client.id}:${selectedTab.id}`} client={client} worktreePath={activeWorktree.path} tab={selectedTab} />
+        )}
+        {activeWorktree && selectedTab && !['json-claude', 'agent', 'shell', 'file', 'diff', 'review'].includes(selectedTab.type) && (
           <NonRunnablePlaceholder tab={selectedTab} />
         )}
         {activeWorktree && !selectedTab && <Empty message="This worktree has no tabs yet. Open it on desktop to spawn one." />}
@@ -401,6 +408,7 @@ export function WorktreeScreen({ wtPath, tabParam }: { wtPath: string; tabParam?
 function TabChip({
   client,
   tab,
+  worktreePath,
   active,
   onSelect,
   onOpenMenu,
@@ -408,6 +416,7 @@ function TabChip({
 }: {
   client: NessClient
   tab: TerminalTab
+  worktreePath: string
   active: boolean
   onSelect: () => void
   /** Tap the active tab → convert menu (mobile's right-click). */
@@ -431,7 +440,7 @@ function TabChip({
       accessibilityLabel={nestedTabA11yLabel(tab, tab.customLabel ?? tab.label, null)}
       accessibilityState={{ selected: active }}
     >
-      <TabIcon client={client} tab={tab} />
+      <TabIcon client={client} tab={tab} worktreePath={worktreePath} />
       <Text style={[s.tabText, active && { color: c.fgBright }]} numberOfLines={1}>
         {tab.customLabel ?? tab.label}
       </Text>
@@ -439,13 +448,13 @@ function TabChip({
   )
 }
 
-function TabIcon({ client, tab }: { client: NessClient; tab: TerminalTab }) {
+function TabIcon({ client, tab, worktreePath }: { client: NessClient; tab: TerminalTab; worktreePath: string }) {
   const status = useNess(client, (st) => (st.terminals.statuses[tab.id] ?? 'idle') as PtyStatus)
   const shellActive = useNess(client, (st) => !!st.terminals.shellActivity[tab.id]?.active)
   if (tab.type === 'agent' || tab.type === 'json-claude') {
     return (
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-        <TabKindIcon tab={tab} />
+        <TabKindIcon tab={tab} client={client} worktreePath={worktreePath} />
         {/* Live status for agent AND chat tabs, like the desktop tab strip
             (TerminalPanel's TAB_STATUS_DOT): chat tabs get processing /
             waiting / needs-approval statuses too. */}
@@ -455,7 +464,7 @@ function TabIcon({ client, tab }: { client: NessClient; tab: TerminalTab }) {
   }
   // The strip swaps a busy shell's icon for a spinner, like the desktop strip.
   if (tab.type === 'shell' && shellActive) return <Spin><Loader2 color={c.fgBright} size={12} /></Spin>
-  return <TabKindIcon tab={tab} />
+  return <TabKindIcon tab={tab} client={client} worktreePath={worktreePath} />
 }
 
 function NonRunnablePlaceholder({ tab }: { tab: TerminalTab }) {
