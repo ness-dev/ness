@@ -1020,8 +1020,9 @@ function IconBtn({ label, onPress, disabled, active, children }: { label: string
     <Pressable
       onPress={onPress}
       disabled={disabled}
+      accessibilityRole="button"
       accessibilityLabel={label}
-      accessibilityState={active === undefined ? undefined : { selected: active }}
+      accessibilityState={{ disabled: !!disabled, ...(active === undefined ? {} : { selected: active }) }}
       style={({ pressed }) => [s.icon44, { opacity: disabled ? 0.4 : 1 }, (pressed || active) && { backgroundColor: c.surface }]}
     >
       {children}
