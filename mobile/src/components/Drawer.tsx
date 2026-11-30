@@ -14,7 +14,7 @@
 // (renderDrawer) is mounted from the first frame of an open — button or
 // drag — until a close animation finishes.
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import { AccessibilityInfo, Keyboard, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native'
+import { AccessibilityInfo, BackHandler, Keyboard, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native'
 import { GestureDetector, usePanGesture, type PanGestureActiveEvent } from 'react-native-gesture-handler'
 import Animated, { ReduceMotion, useAnimatedStyle, useReducedMotion, useSharedValue, withSpring, withTiming } from 'react-native-reanimated'
 import { scheduleOnRN } from 'react-native-worklets'
@@ -54,12 +54,15 @@ export function Drawer({
   const target = useSharedValue(0)
   const [mounted, setMounted] = useState(false)
 
+  // A finished animation's callback hops to JS; a re-open in that gap (a
+  // quick double-tap of the ☰) must not be unmounted by the stale close.
   const settled = useCallback(
     (isOpen: boolean) => {
-      if (isOpen) onOpened?.()
-      else setMounted(false)
+      if (isOpen) {
+        if (target.value === 1) onOpened?.()
+      } else if (target.value === 0) setMounted(false)
     },
-    [onOpened]
+    [onOpened, target]
   )
 
   const animateTo = useCallback(
@@ -90,6 +93,16 @@ export function Drawer({
     }
     if (target.value !== (open ? 1 : 0)) animateTo(open ? 1 : 0)
   }, [open, animateTo, target])
+
+  // Android's back button closes the drawer before it leaves the screen.
+  useEffect(() => {
+    if (!open) return
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      onOpenChange(false)
+      return true
+    })
+    return () => sub.remove()
+  }, [open, onOpenChange])
 
   const beginDrag = useCallback(() => {
     setMounted(true)

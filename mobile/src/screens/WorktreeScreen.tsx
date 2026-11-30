@@ -249,8 +249,8 @@ export function WorktreeScreen({ wtPath, tabParam }: { wtPath: string; tabParam?
       open={pickerOpen}
       onOpenChange={setPickerOpen}
       onOpened={pickerFocus.focus}
-      // The tabs drawn in a WebView; 45 = the header's height.
-      edgeGuardTop={selectedTab && WEBVIEW_TABS.has(selectedTab.type) ? 45 : undefined}
+      // The tabs drawn in a WebView; the guard starts below the header.
+      edgeGuardTop={selectedTab && WEBVIEW_TABS.has(selectedTab.type) ? HEADER_HEIGHT : undefined}
       renderDrawer={() => (
         <WorktreePicker
           fleet={fleet}
@@ -467,6 +467,10 @@ export function WorktreeScreen({ wtPath, tabParam }: { wtPath: string; tabParam?
   )
 }
 
+// 44pt tap height + the 1px bottom border. Also where the drawer's edge
+// guard starts.
+const HEADER_HEIGHT = 45
+
 const WEBVIEW_TABS = new Set<TerminalTab['type']>(['agent', 'shell', 'file', 'diff', 'review'])
 
 function TabChip({
@@ -548,8 +552,7 @@ function NonRunnablePlaceholder({ tab }: { tab: TerminalTab }) {
 
 const s = themed(() => StyleSheet.create({
   inboxDot: { position: 'absolute', top: -5, right: -4, width: 7, height: 7, borderRadius: 4, backgroundColor: c.accent, borderWidth: 1, borderColor: c.panel },
-  // 45 = 44pt tap height + the 1px bottom border.
-  header: { height: 45, flexDirection: 'row', borderBottomWidth: 1, borderColor: c.border, backgroundColor: c.panel },
+  header: { height: HEADER_HEIGHT, flexDirection: 'row', borderBottomWidth: 1, borderColor: c.border, backgroundColor: c.panel },
   pickerBtn: {
     flexDirection: 'row',
     alignItems: 'center',
