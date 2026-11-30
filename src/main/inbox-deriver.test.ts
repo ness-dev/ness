@@ -209,6 +209,18 @@ describe('InboxDeriver edge cases', () => {
     expect(store.getSnapshot().state.inbox.prSeen[WT]).toBe('ci:3:a')
   })
 
+  it('seeds a whole PR poll with a single dispatch', () => {
+    const store = new Store(initialState)
+    new InboxDeriver(store).start()
+    const seeds: unknown[] = []
+    store.subscribe((e) => {
+      if (e.type.startsWith('inbox/')) seeds.push(e.type)
+    })
+    store.dispatch({ type: 'prs/bulkStatusChanged', payload: { '/a': null, '/b': null, '/c': null } })
+    expect(seeds).toEqual(['inbox/prSeenSeeded'])
+    expect(store.getSnapshot().state.inbox.prSeen).toEqual({ '/a': '', '/b': '', '/c': '' })
+  })
+
   it('prunes records for worktrees gone from the list and from disk', () => {
     const gonePath = '/definitely/not/here/wt'
     const store = new Store({

@@ -174,7 +174,11 @@ export function buildInboxModel(input: InboxModelInput): InboxModel {
     }
 
     const ev = prEventFor(input.prStatuses[wt.path], !!input.mergedPaths[wt.path])
-    if (ev && inbox.prSeen[wt.path] !== ev.fingerprint) {
+    // No entry means "nothing new since first sight": main seeds one the
+    // first time it sees a worktree's PR, and a server too old to seed
+    // (no inbox slice at all) must not light the bell with its backlog.
+    const prSeen = inbox.prSeen[wt.path]
+    if (ev && prSeen !== undefined && prSeen !== ev.fingerprint) {
       const section = BLOCKING_PR_EVENTS.has(ev.kind) ? 'pr' : 'prInfo'
       buckets[section].push({
         key: `pr:${wt.path}`,

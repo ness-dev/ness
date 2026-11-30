@@ -44,6 +44,9 @@ export type InboxEvent =
   | { type: 'inbox/turnEnded'; payload: { tabId: string; turn: InboxTurn } }
   | { type: 'inbox/seen'; payload: { tabId: string; ts: number } }
   | { type: 'inbox/prSeen'; payload: { worktreePath: string; fingerprint: string } }
+  /** First-sight seed for many worktrees at once (one dispatch per PR
+   *  poll, not per worktree). Only fills paths with no entry yet. */
+  | { type: 'inbox/prSeenSeeded'; payload: Record<string, string> }
   /** Drop every record for tabs that no longer exist. */
   | { type: 'inbox/tabsForgotten'; payload: { tabIds: string[] } }
   /** Drop PR read marks for worktrees that no longer exist. */
@@ -106,6 +109,15 @@ export function inboxReducer(state: InboxState, event: InboxEvent): InboxState {
       const seenAt = omitKeys(state.seenAt, tabIds)
       if (turns === state.turns && seenAt === state.seenAt) return state
       return { ...state, turns, seenAt }
+    }
+    case 'inbox/prSeenSeeded': {
+      let prSeen: Record<string, string> | null = null
+      for (const [path, fingerprint] of Object.entries(event.payload)) {
+        if (path in state.prSeen) continue
+        if (!prSeen) prSeen = { ...state.prSeen }
+        prSeen[path] = fingerprint
+      }
+      return prSeen ? { ...state, prSeen } : state
     }
     case 'inbox/worktreesForgotten': {
       const prSeen = omitKeys(state.prSeen, event.payload.paths)

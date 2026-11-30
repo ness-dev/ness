@@ -229,13 +229,16 @@ export class InboxDeriver {
    *  event names; worktrees that already have a mark are left alone. */
   private seedPrSeen(paths: string[]): void {
     const state = this.store.getSnapshot().state
+    const seed: Record<string, string> = {}
     for (const path of paths) {
       if (path in state.inbox.prSeen) continue
       const ev = prEventFor(state.prs.byPath[path], !!state.prs.mergedByPath[path])
-      this.store.dispatch({
-        type: 'inbox/prSeen',
-        payload: { worktreePath: path, fingerprint: ev?.fingerprint ?? '' }
-      })
+      seed[path] = ev?.fingerprint ?? ''
+    }
+    // One event for the whole poll: a per-path dispatch here is N nested
+    // dispatches inside one root event (trips [cascade]) and N config saves.
+    if (Object.keys(seed).length > 0) {
+      this.store.dispatch({ type: 'inbox/prSeenSeeded', payload: seed })
     }
   }
 

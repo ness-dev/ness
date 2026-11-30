@@ -1098,7 +1098,8 @@ function DesktopApp(): JSX.Element {
     : null
   const activePrSeen = activeWorktreeId ? mergedData.inboxPrSeen[activeWorktreeId] : undefined
   useEffect(() => {
-    if (!activeWorktreeId || !activePrFingerprint || activePrSeen === activePrFingerprint) return
+    // undefined: unseeded, or a server without the inbox channel — skip.
+    if (!activeWorktreeId || !activePrFingerprint || activePrSeen === undefined || activePrSeen === activePrFingerprint) return
     const mark = (): void => {
       if (document.visibilityState !== 'visible' || !document.hasFocus()) return
       void backendFor(activeWorktreeId).markInboxPrSeen(activeWorktreeId, activePrFingerprint)

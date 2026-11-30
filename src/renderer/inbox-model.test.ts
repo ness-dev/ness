@@ -43,6 +43,10 @@ function input(over: Partial<InboxModelInput> = {}): InboxModelInput {
   }
 }
 
+/** A worktree main has already seen once, with no PR event at the time. */
+const seeded = (over: Partial<InboxModelInput> = {}): InboxModelInput =>
+  input({ ...over, inbox: { ...input().inbox, prSeen: { '/w1': '' } } })
+
 const keysOf = (m: ReturnType<typeof buildInboxModel>, section: string): string[] =>
   m.sections.find((s) => s.key === section)!.items.map((i) => i.key)
 
@@ -85,10 +89,20 @@ describe('buildInboxModel', () => {
     const pr = {
       number: 8, state: 'merged', checks: [], checksOverall: 'success', reviews: [], reviewDecision: 'none'
     } as unknown as PRStatus
-    const m = buildInboxModel(input({ prStatuses: { '/w1': pr } }))
+    const m = buildInboxModel(seeded({ prStatuses: { '/w1': pr } }))
     expect(keysOf(m, 'pr')).toEqual([])
     expect(keysOf(m, 'prInfo')).toEqual(['pr:/w1'])
     expect(m.needsYou.some((i) => i.key === 'pr:/w1')).toBe(false)
+  })
+
+  it('shows no PR row for a worktree with no prSeen entry (older servers never seed)', () => {
+    const pr = {
+      number: 9, state: 'open', headSha: 'z', checks: [], checksOverall: 'failure',
+      hasConflict: false, reviews: [], reviewDecision: 'none'
+    } as unknown as PRStatus
+    const m = buildInboxModel(input({ prStatuses: { '/w1': pr } }))
+    expect(keysOf(m, 'pr')).toEqual([])
+    expect(keysOf(m, 'prInfo')).toEqual([])
   })
 
   it('surfaces a PR event until its fingerprint is seen', () => {
@@ -102,7 +116,7 @@ describe('buildInboxModel', () => {
       reviews: [],
       reviewDecision: 'none'
     } as unknown as PRStatus
-    const m = buildInboxModel(input({ prStatuses: { '/w1': pr } }))
+    const m = buildInboxModel(seeded({ prStatuses: { '/w1': pr } }))
     const item = m.sections.find((s) => s.key === 'pr')!.items[0]
     expect(item).toMatchObject({ why: 'CI failed: ci', prFingerprint: 'ci:7:abc', tabId: 'a' })
     const seen = buildInboxModel(

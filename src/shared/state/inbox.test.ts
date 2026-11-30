@@ -53,6 +53,16 @@ describe('inboxReducer', () => {
     expect(inboxReducer(next, { type: 'inbox/tabsForgotten', payload: { tabIds: ['nope'] } })).toBe(next)
   })
 
+  it('inbox/prSeenSeeded fills only paths with no entry, and no-ops when nothing is new', () => {
+    const s1 = inboxReducer(initialInbox, {
+      type: 'inbox/prSeen',
+      payload: { worktreePath: '/wt/a', fingerprint: 'kept' }
+    })
+    const s2 = inboxReducer(s1, { type: 'inbox/prSeenSeeded', payload: { '/wt/a': 'x', '/wt/b': '' } })
+    expect(s2.prSeen).toEqual({ '/wt/a': 'kept', '/wt/b': '' })
+    expect(inboxReducer(s2, { type: 'inbox/prSeenSeeded', payload: { '/wt/b': 'y' } })).toBe(s2)
+  })
+
   it('inbox/worktreesForgotten drops PR read marks and no-ops on unknown paths', () => {
     const s1 = inboxReducer(initialInbox, {
       type: 'inbox/prSeen',

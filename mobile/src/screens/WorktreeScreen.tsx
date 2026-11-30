@@ -142,7 +142,8 @@ export function WorktreeScreen({ wtPath, tabParam }: { wtPath: string; tabParam?
   const shownPrSeen = activeWorktree ? merged.inboxPrSeen[activeWorktree.path] : undefined
   useEffect(() => {
     if (!appActive || pickerOpen || !activeWorktree || !client || !shownPrFingerprint) return
-    if (shownPrSeen === shownPrFingerprint) return
+    // undefined: unseeded, or a server without the inbox channel — skip.
+    if (shownPrSeen === undefined || shownPrSeen === shownPrFingerprint) return
     void client.api.markInboxPrSeen(activeWorktree.path, shownPrFingerprint)
   }, [appActive, pickerOpen, activeWorktree, client, shownPrFingerprint, shownPrSeen])
 

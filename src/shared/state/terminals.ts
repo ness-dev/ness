@@ -417,13 +417,19 @@ export function terminalsReducer(
       // otherwise so the renderer doesn't flash stale approval UI.
       const nextPending = status === 'needs-approval' ? pendingTool : null
       const changed = state.statuses[id] !== status
+      let statusSince = state.statusSince
+      if (changed && at !== undefined) statusSince = { ...statusSince, [id]: at }
+      else if (changed && id in statusSince) {
+        // Unstamped change: the old time described the previous status,
+        // so drop it — absent means "unknown".
+        const { [id]: _stale, ...rest } = statusSince
+        void _stale
+        statusSince = rest
+      }
       return {
         ...state,
         statuses: { ...state.statuses, [id]: status },
-        statusSince:
-          changed && at !== undefined
-            ? { ...state.statusSince, [id]: at }
-            : state.statusSince,
+        statusSince,
         pendingTools: { ...state.pendingTools, [id]: nextPending }
       }
     }

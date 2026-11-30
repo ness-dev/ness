@@ -201,6 +201,15 @@ describe('terminalsReducer', () => {
     expect(s.statusSince).toEqual({})
   })
 
+  it('statusChanged without `at` drops a stale statusSince instead of keeping it', () => {
+    let s = apply(initialTerminals, {
+      type: 'terminals/statusChanged',
+      payload: { id: 'term-1', status: 'processing', pendingTool: null, at: 10 }
+    })
+    s = apply(s, { type: 'terminals/statusChanged', payload: { id: 'term-1', status: 'waiting', pendingTool: null } })
+    expect(s.statusSince).toEqual({})
+  })
+
   it('statusChanged with needs-approval keeps pendingTool', () => {
     const tool = { name: 'Bash', input: { command: 'rm -rf /tmp/x' } }
     const next = apply(initialTerminals, {

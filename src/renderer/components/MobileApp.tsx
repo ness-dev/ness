@@ -195,7 +195,8 @@ export function MobileApp(): JSX.Element {
     : null
   const shownPrSeen = activeWorktreeId ? mergedData.inboxPrSeen[activeWorktreeId] : undefined
   useEffect(() => {
-    if (pickerOpen || !activeWorktreeId || !shownPrFingerprint || shownPrSeen === shownPrFingerprint) return
+    // undefined: unseeded, or a server without the inbox channel — skip.
+    if (pickerOpen || !activeWorktreeId || !shownPrFingerprint || shownPrSeen === undefined || shownPrSeen === shownPrFingerprint) return
     const mark = (): void => {
       if (document.visibilityState !== 'visible') return
       void backend.markInboxPrSeen(activeWorktreeId, shownPrFingerprint)

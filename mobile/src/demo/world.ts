@@ -125,7 +125,7 @@ export class DemoWorld {
       const derived = this.derive(id)
       if (!derived || this.lastStatus.get(id) === derived.key) continue
       this.lastStatus.set(id, derived.key)
-      this.dispatch({ type: 'terminals/statusChanged', payload: { id, status: derived.status, pendingTool: derived.pendingTool } })
+      this.dispatch({ type: 'terminals/statusChanged', payload: { id, status: derived.status, pendingTool: derived.pendingTool, at: this.now() } })
     }
   }
 
