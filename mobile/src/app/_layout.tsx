@@ -14,6 +14,7 @@
 import { Fragment } from 'react'
 import { Stack } from 'expo-router'
 import { StatusBar } from 'expo-status-bar'
+import { GestureHandlerRootView } from 'react-native-gesture-handler'
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context'
 import { KeyboardAvoidingView, KeyboardProvider } from 'react-native-keyboard-controller'
 import { WorkspaceProvider, useWorkspace } from '../workspace'
@@ -21,14 +22,17 @@ import { c, getThemeMode } from '../theme'
 import { DemoNotice } from '../demo/DemoUI'
 
 export default function RootLayout() {
+  // GestureHandlerRootView: the worktree screen's drawer (components/Drawer.tsx).
   return (
-    <SafeAreaProvider>
-      <KeyboardProvider>
-        <WorkspaceProvider>
-          <Shell />
-        </WorkspaceProvider>
-      </KeyboardProvider>
-    </SafeAreaProvider>
+    <GestureHandlerRootView style={{ flex: 1 }}>
+      <SafeAreaProvider>
+        <KeyboardProvider>
+          <WorkspaceProvider>
+            <Shell />
+          </WorkspaceProvider>
+        </KeyboardProvider>
+      </SafeAreaProvider>
+    </GestureHandlerRootView>
   )
 }
 

@@ -8,7 +8,7 @@
 // One addition over the web picker: with more than one backend enabled,
 // rows show the desktop sidebar's origin badge (Server icon + host label),
 // which the web's single-backend picker never needs.
-import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { memo, useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react'
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native'
 import {
   AlarmClock,
@@ -128,9 +128,9 @@ export function WorktreePicker({
   activeTabId,
   onSelect,
   onSelectTab,
-  onClose,
   onOpenBackends,
-  onOpenSettings
+  onOpenSettings,
+  titleRef
 }: {
   fleet: Fleet
   merged: MergedWorktreeData
@@ -141,9 +141,10 @@ export function WorktreePicker({
   /** Open `path` with `tabId` selected. Must be stable: nested tab rows
    *  are memoised on it. */
   onSelectTab: (path: string, tabId: string) => void
-  onClose: () => void
   onOpenBackends: () => void
   onOpenSettings: () => void
+  /** The WORKTREES title, which takes VoiceOver focus when the drawer opens. */
+  titleRef?: Ref<React.ComponentRef<typeof Text>>
 }) {
   const collapse = useCollapse()
   // The worktree whose project is expanded. Starts at the active one; a tap
@@ -181,10 +182,13 @@ export function WorktreePicker({
   }
 
   return (
-    <View style={s.sheet} accessibilityViewIsModal>
+    // Modal for VoiceOver via the drawer around it (components/Drawer.tsx).
+    <View style={s.sheet}>
       <View style={s.head}>
         <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-          <Text style={s.headTitle}>WORKTREES</Text>
+          <Text ref={titleRef} style={s.headTitle} accessibilityRole="header" accessibilityLabel="Worktrees">
+            WORKTREES
+          </Text>
           {!ctx.multiBackend && fleet.getClients().some((cl) => cl.demo) && <DemoBadge />}
         </View>
         <IconBtn
@@ -208,9 +212,6 @@ export function WorktreePicker({
         </IconBtn>
         <IconBtn label="Settings" onPress={onOpenSettings}>
           <Settings color={c.dim} size={16} />
-        </IconBtn>
-        <IconBtn label="Close" onPress={onClose}>
-          <X color={c.dim} size={16} />
         </IconBtn>
       </View>
       <ScrollView contentContainerStyle={{ paddingVertical: 6, paddingBottom: 40 }} stickyHeaderIndices={undefined} keyboardShouldPersistTaps="handled">
@@ -958,7 +959,7 @@ function IconBtn({ label, onPress, disabled, children }: { label: string; onPres
 }
 
 const s = themed(() => StyleSheet.create({
-  sheet: { ...(StyleSheet.absoluteFill as object), backgroundColor: c.app, zIndex: 30 },
+  sheet: { flex: 1, backgroundColor: c.app },
   head: { flexDirection: 'row', alignItems: 'center', paddingLeft: 12, paddingRight: 4, borderBottomWidth: 1, borderColor: c.border, backgroundColor: c.panel },
   headTitle: { color: c.dim, fontSize: fs.xs, fontWeight: '600', letterSpacing: 1.2 },
   icon44: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 4 },

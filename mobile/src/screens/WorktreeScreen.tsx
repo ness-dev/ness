@@ -4,11 +4,12 @@
 // on purpose — selection fallback, rising-edge wake, add-tab and
 // convert-menu behaviour mirror that file, so read the two side by side
 // when changing either. Which worktree is shown is the route (/w/[wt]);
-// the picker is an overlay on this screen, like the web's dropdown.
+// the picker is a left drawer over this screen (components/Drawer.tsx),
+// opened by the header's ☰ or a swipe in from the left edge.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Keyboard, Linking, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native'
 import { Redirect, router } from 'expo-router'
-import { ChevronDown, Loader2, PanelRightOpen, Plus } from 'lucide-react-native'
+import { Loader2, Menu, PanelRightOpen, Plus } from 'lucide-react-native'
 import { TabKindIcon } from '../components/TabKindIcon'
 import { nestedTabA11yLabel } from '../picker-tabs'
 import { supportsChat } from '../../../src/shared/agent-registry'
@@ -25,6 +26,8 @@ import { STATUS_DOT, c, fs, themed } from '../theme'
 import { AgentIcon } from '../components/AgentIcon'
 import { ChatView } from '../components/ChatView'
 import { WorktreePicker } from '../components/WorktreePicker'
+import { Drawer, useFocusOnOpen } from '../components/Drawer'
+import { othersNeedApproval } from '../drawer-model'
 import { Spin } from '../components/Spin'
 import { Connecting } from '../components/Connecting'
 import { Empty } from '../components/Empty'
@@ -39,6 +42,7 @@ export function WorktreeScreen({ wtPath, tabParam }: { wtPath: string; tabParam?
   const merged = useMerged(fleet)
   const worktrees = merged.flatWorktrees
   const [pickerOpen, setPickerOpen] = useState(false)
+  const pickerFocus = useFocusOnOpen()
   const [demoMenuOpen, setDemoMenuOpen] = useState(false)
   const [convertMenu, setConvertMenu] = useState<{ tab: TerminalTab; convertible: boolean; x: number; y: number } | null>(null)
   const windowWidth = useWindowDimensions().width
@@ -190,14 +194,46 @@ export function WorktreeScreen({ wtPath, tabParam }: { wtPath: string; tabParam?
     [activeWorktree, client]
   )
 
+  // The ☰ badge: another worktree is waiting on an approval.
+  const attention = useMemo(
+    () => othersNeedApproval(merged.tabsByWorktree, merged.statuses, activeWorktree?.path ?? null),
+    [merged.tabsByWorktree, merged.statuses, activeWorktree?.path]
+  )
+
   if (!activeWorktree && (allSnapshotted || waitedEnough) && worktrees.length > 0) return <Redirect href="/" />
 
   const label = activeWorktree
     ? merged.aliases[activeWorktree.path] ?? (activeWorktree.branch || activeWorktree.path.split('/').pop())
     : null
+  const repoName = activeWorktree?.repoRoot.split('/').pop()
 
   return (
-    <View style={{ flex: 1 }}>
+    <Drawer
+      open={pickerOpen}
+      onOpenChange={setPickerOpen}
+      onOpened={pickerFocus.focus}
+      renderDrawer={() => (
+        <WorktreePicker
+          fleet={fleet}
+          merged={merged}
+          activeWorktreeId={activeWorktree?.path ?? null}
+          activeTabId={selectedTabId}
+          onSelect={handleSelectWorktree}
+          onSelectTab={handlePickTab}
+          titleRef={pickerFocus.ref}
+          // One overlay at a time: the drawer is accessibilityViewIsModal,
+          // so leaving it open under Backends hid Backends from VoiceOver.
+          onOpenBackends={() => {
+            setPickerOpen(false)
+            router.push('/backends')
+          }}
+          onOpenSettings={() => {
+            setPickerOpen(false)
+            router.push('/settings')
+          }}
+        />
+      )}
+    >
       <View style={s.header}>
         <Pressable
           onPress={() => {
@@ -206,14 +242,21 @@ export function WorktreeScreen({ wtPath, tabParam }: { wtPath: string; tabParam?
           }}
           style={({ pressed }) => [s.pickerBtn, (pickerOpen || pressed) && { backgroundColor: c.surface }]}
           accessibilityRole="button"
-          accessibilityLabel="Switch worktree"
+          accessibilityLabel={
+            activeWorktree ? `Worktrees. ${repoName}, ${label}${attention ? '. Another worktree needs approval' : ''}` : 'Worktrees'
+          }
+          accessibilityState={{ expanded: pickerOpen }}
         >
+          <View>
+            <Menu color={c.muted} size={16} />
+            {attention && <View style={s.badge} />}
+          </View>
           {activeWorktree ? (
             <>
               <View style={{ minWidth: 0, flexShrink: 1 }}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                   <Text style={[s.repoLabel, { flexShrink: 1 }]} numberOfLines={1}>
-                    {activeWorktree.repoRoot.split('/').pop()}
+                    {repoName}
                   </Text>
                   {client?.demo && (
                     <DemoBadge
@@ -229,7 +272,6 @@ export function WorktreeScreen({ wtPath, tabParam }: { wtPath: string; tabParam?
                   {label}
                 </Text>
               </View>
-              <ChevronDown color={c.dim} size={14} style={{ transform: [{ rotate: pickerOpen ? '180deg' : '0deg' }] }} />
             </>
           ) : (
             <Text style={{ color: c.fg, fontSize: fs.sm }}>Select a worktree</Text>
@@ -370,27 +412,6 @@ export function WorktreeScreen({ wtPath, tabParam }: { wtPath: string; tabParam?
             </View>
           </Pressable>
         )}
-        {pickerOpen && (
-          <WorktreePicker
-            fleet={fleet}
-            merged={merged}
-            activeWorktreeId={activeWorktree?.path ?? null}
-            activeTabId={selectedTabId}
-            onSelect={handleSelectWorktree}
-            onSelectTab={handlePickTab}
-            onClose={() => setPickerOpen(false)}
-            // One overlay at a time: the picker is accessibilityViewIsModal,
-            // so leaving it open under Backends hid Backends from VoiceOver.
-            onOpenBackends={() => {
-              setPickerOpen(false)
-              router.push('/backends')
-            }}
-            onOpenSettings={() => {
-              setPickerOpen(false)
-              router.push('/settings')
-            }}
-          />
-        )}
         {demoMenuOpen && client?.demo && (
           <DemoMenu
             client={client}
@@ -401,7 +422,7 @@ export function WorktreeScreen({ wtPath, tabParam }: { wtPath: string; tabParam?
           />
         )}
       </View>
-    </View>
+    </Drawer>
   )
 }
 
@@ -500,6 +521,7 @@ const s = themed(() => StyleSheet.create({
   tabActive: { borderColor: c.muted, backgroundColor: c.app },
   tabText: { color: c.dim, fontSize: fs.xs, maxWidth: 140 },
   dot: { width: 6, height: 6, borderRadius: 3 },
+  badge: { position: 'absolute', top: -2, right: -3, width: 7, height: 7, borderRadius: 4, backgroundColor: c.danger, borderWidth: 1, borderColor: c.panel },
   detailsBtn: { width: 44, alignItems: 'center', justifyContent: 'center', borderLeftWidth: 1, borderColor: c.border },
   addBtn: { flexDirection: 'row', alignItems: 'center', gap: 2, paddingHorizontal: 12, minWidth: 44, justifyContent: 'center' },
   empty: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, paddingHorizontal: 24 },
