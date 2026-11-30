@@ -11,7 +11,8 @@ import { AgentTabPicker, ReviewSubmissionsPanel } from './ReviewSubmissions'
 import { ReviewTimeline } from './ReviewTimeline'
 import { ReviewStatusIcon } from './ReviewStatusIcon'
 import { formatReviewComments } from '../../shared/review-format'
-import { setReviewProgress, clearReviewProgress } from '../review-progress'
+import { setReviewProgress, clearReviewProgress, reviewedCount } from '../review-progress'
+import { isReviewSelectionStale } from '../../shared/review-selection'
 
 interface ReviewPaneProps {
   tabId: string
@@ -32,6 +33,7 @@ export function ReviewPane({
 }: ReviewPaneProps): JSX.Element {
   const backend = useBackend()
   const [commits, setCommits] = useState<BranchCommit[]>([])
+  const [commitsLoaded, setCommitsLoaded] = useState(false)
   const [files, setFiles] = useState<ChangedFile[]>([])
   const [selectedFile, setSelectedFile] = useState<string | null>(null)
   const [reviewedFiles, setReviewedFiles] = useState<Set<string>>(new Set())
@@ -63,7 +65,9 @@ export function ReviewPane({
     backend
       .getBranchCommits(worktreePath)
       .then((res) => {
-        if (!cancelled) setCommits(res)
+        if (cancelled) return
+        setCommits(res)
+        setCommitsLoaded(true)
       })
       .catch(() => {
         if (!cancelled) setCommits([])
@@ -74,6 +78,20 @@ export function ReviewPane({
   }, [worktreePath, backend])
 
   useEffect(() => loadCommits(), [loadCommits])
+
+  // The selection is persisted, so it can name commits a rebase or amend
+  // removed while Ness was closed. Fall back to the whole branch rather
+  // than showing an empty file list the picker can't explain. Checked once
+  // per mount, against the selection restored with the tab: a later
+  // selection (from another client, or after commits landed) may be newer
+  // than this pane's loaded commit list.
+  const staleCheckedRef = useRef(false)
+  useEffect(() => {
+    if (staleCheckedRef.current || !commitsLoaded) return
+    staleCheckedRef.current = true
+    if (!isReviewSelectionStale(commits, fromCommit, toCommit)) return
+    void backend.panesSetReviewSelection(worktreePath, tabId, undefined, undefined)
+  }, [commitsLoaded, commits, fromCommit, toCommit, backend, worktreePath, tabId])
 
   // Refetch on opening Reviews so the timeline shows commits that landed
   // while the pane was open.
@@ -123,10 +141,12 @@ export function ReviewPane({
     void backend.refreshReviewAnchors(worktreePath, selectedFile ?? undefined)
   }, [backend, worktreePath, selectedFile])
 
+  const reviewedInView = useMemo(() => reviewedCount(files, reviewedFiles), [files, reviewedFiles])
+
   // Push "(N/M)" up to the tab strip. Clear on unmount.
   useEffect(() => {
-    setReviewProgress(tabId, { reviewed: reviewedFiles.size, total: files.length })
-  }, [tabId, reviewedFiles, files.length])
+    setReviewProgress(tabId, { reviewed: reviewedInView, total: files.length })
+  }, [tabId, reviewedInView, files.length])
 
   useEffect(() => {
     return () => {
@@ -317,8 +337,8 @@ export function ReviewPane({
     [filesInView, isWholeBranch, backend, worktreePath, tabId]
   )
 
-  const allReviewed = files.length > 0 && reviewedFiles.size === files.length
-  const progress = files.length > 0 ? reviewedFiles.size / files.length : 0
+  const allReviewed = files.length > 0 && reviewedInView === files.length
+  const progress = files.length > 0 ? reviewedInView / files.length : 0
 
   return (
     <div className="flex flex-col h-full w-full bg-bg">
@@ -371,7 +391,7 @@ export function ReviewPane({
               </span>
             ) : (
               <span className="text-faint tabular-nums">
-                {reviewedFiles.size}/{files.length} reviewed
+                {reviewedInView}/{files.length} reviewed
               </span>
             )}
 

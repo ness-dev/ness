@@ -19,6 +19,7 @@ import { cachedGitRead } from './git-poll-cache'
 import { runGitRead, type GitPriority } from './git-limiter'
 import type { Worktree } from '../shared/state/worktrees'
 import { destOf } from '../shared/git-paths'
+import { BRANCH_COMMITS_CAP } from '../shared/review-selection'
 
 const execFileAsync = promisify(execFile)
 
@@ -576,7 +577,7 @@ async function getBranchCommitsImpl(worktreePath: string): Promise<BranchCommit[
             'log',
             `${base}..HEAD`,
             `--pretty=${BRANCH_COMMIT_PRETTY_FORMAT}`,
-            '--max-count=200'
+            `--max-count=${BRANCH_COMMITS_CAP}`
           ],
           { cwd: worktreePath }
         ),
