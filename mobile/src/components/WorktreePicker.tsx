@@ -53,7 +53,6 @@ import { ReviewStatusGlyph } from '../review/ReviewStatusIcon'
 import { reviewIconSpec, worktreeReviewStatus } from '../review/review-model'
 import { projectRowA11y, projectTap } from '../picker-selection'
 import { nestedTabA11yLabel, nestedTabStatus, showsNestedTabs, visibleTabEntries } from '../picker-tabs'
-import { usePickerTabs } from '../prefs'
 import { useNess, type NessClient } from '../ness'
 import { TabKindIcon } from './TabKindIcon'
 import { worktreeTabEntries } from '../../../src/renderer/worktree-tab-entries'
@@ -120,9 +119,6 @@ interface Ctx {
   onSelect: (path: string) => void
   /** First tap on a project focuses (expands) it; a second opens main. */
   onProjectPress: (section: WorktreeRepoSectionModel, homePath: string) => void
-  /** Experimental Settings toggle: list tabs under the rows showsNestedTabs
-   *  picks (the desktop's 'selected' mode). */
-  showTabs: boolean
   /** The picker's list model, for showsNestedTabs. */
   model: WorktreeListModel
   activeTabId: string | null
@@ -168,7 +164,6 @@ export function WorktreePicker({
   const loading = entries.some((e) => e.state.prs.loading)
   const snoozeDays = Math.max(1, Math.floor(entries[0]?.state.settings.snoozeDefaultDays ?? 7))
   const [editingAlias, setEditingAlias] = useState<string | null>(null)
-  const showTabs = usePickerTabs()
   const [sheet, setSheet] = useState<{ title: string; subtitle?: string; actions: Action[] } | null>(null)
   const repoCount = merged.repoRoots.length
   const [view, setViewState] = useState(lastView)
@@ -194,7 +189,6 @@ export function WorktreePicker({
       if (tap.kind === 'open') onSelect(tap.path)
       else setFocusPath(tap.path)
     },
-    showTabs,
     model,
     activeTabId,
     onSelectTab
@@ -799,13 +793,13 @@ function PhantomRow({ pr, showRepo }: { pr: AssignedPR; showRepo: boolean }) {
   )
 }
 
-// ── nested tabs (experimental; desktop WorktreeTabRows.tsx) ─────────────
+// ── nested tabs (desktop WorktreeTabRows.tsx) ──────────────────────────
 
 /** Unpacks ctx into the stable props NestedTabs memoises on, so a picker
  *  re-render (any state frame, streamed tokens included) doesn't reach the
  *  tab rows. Which rows get tabs: showsNestedTabs (desktop 'selected'). */
 function RowTabs({ row, ctx }: { row: WorktreeRowModel; ctx: Ctx }) {
-  if (!ctx.showTabs || !showsNestedTabs(ctx.model, row, ctx.activeWorktreeId)) return null
+  if (!showsNestedTabs(ctx.model, row, ctx.activeWorktreeId)) return null
   const client = clientFor(ctx, row.path)
   if (!client) return null
   return (

@@ -1,5 +1,4 @@
-// Tabs nested under worktree rows in the picker (experimental, behind the
-// Settings toggle). The rows mirror the desktop's WorktreeTabRows: every
+// Tabs nested under worktree rows in the picker. The rows mirror the desktop's WorktreeTabRows: every
 // tab, file and diff ones included, in worktreeTabEntries order. Pure, so
 // it's unit-tested without React Native.
 import type { PtyStatus, TerminalTab } from '../../src/shared/state/terminals'
