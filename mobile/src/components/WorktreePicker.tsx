@@ -826,7 +826,8 @@ function PhantomRow({ pr, showRepo }: { pr: AssignedPR; showRepo: boolean }) {
 function RowTabs({ row, ctx }: { row: WorktreeRowModel; ctx: Ctx }) {
   if (!ctx.tabsShown(row)) return null
   const client = clientFor(ctx, row.path)
-  const name = row.alias ?? row.worktree.branch
+  // What the row shows: a project's main reads as its repo, not "main".
+  const name = row.alias ?? (row.home ? repoLabelFor(row.worktree.repoRoot) : row.worktree.branch)
   // No client (its backend went away): no tabs to list, but it can still
   // be opened.
   if (!client) return <OpenLeaf path={row.path} name={name} onOpen={ctx.onSelect} />
