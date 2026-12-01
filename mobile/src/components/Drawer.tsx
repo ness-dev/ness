@@ -203,7 +203,7 @@ const s = themed(() => StyleSheet.create({
     bottom: 0,
     left: 0,
     zIndex: 61,
-    backgroundColor: c.app,
+    backgroundColor: c.panel,
     borderRightWidth: StyleSheet.hairlineWidth,
     borderColor: c.borderStrong,
     shadowColor: '#000',

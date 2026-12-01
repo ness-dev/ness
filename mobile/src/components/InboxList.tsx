@@ -133,7 +133,7 @@ const s = themed(() =>
   StyleSheet.create({
     empty: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 14, paddingVertical: 16 },
     faintXs: { color: c.faint, fontSize: fs.xs },
-    groupHead: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 12, minHeight: 44, backgroundColor: alpha(c.app, 0.95) },
+    groupHead: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 12, minHeight: 44 },
     block: { marginHorizontal: 6, borderRadius: 6, overflow: 'hidden' },
     row: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, paddingHorizontal: 8, minHeight: 44, paddingVertical: 10 },
     label: { fontSize: fs.sm, fontWeight: '500', flexShrink: 1 },
