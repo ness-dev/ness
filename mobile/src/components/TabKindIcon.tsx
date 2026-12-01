@@ -1,42 +1,40 @@
-// A tab's kind icon, shared by the tab strip and the picker's nested tab
-// rows so a new tab type gets its icon in both. A review tab's icon is its
-// review's live status (review/ReviewStatusIcon, like the desktop's
-// WorktreeTabRows). Other status (dots, spinners) is each caller's own: the
-// strip mirrors the desktop tab strip, the picker the desktop sidebar's
-// WorktreeTabRows.
-import { FileDiff, FileText, Globe, SquareTerminal } from 'lucide-react-native'
+// A tab's kind icon, by the desktop sidebar's mapping (renderer/
+// tab-indicators.ts tabKindIconSpec, shared with WorktreeTabRows), drawn in
+// the row's text colour as the desktop's currentColor icons are. Used by
+// the picker's nested tab rows and the tab strip. A review tab's icon is
+// its review's live status (review/ReviewStatusIcon).
+import { FileText, GitCompare, Globe, SquareTerminal } from 'lucide-react-native'
 import type { TerminalTab } from '../../../src/shared/state/terminals'
+import { tabKindIconSpec, type TabKindIconName } from '../../../src/renderer/tab-indicators'
 import type { NessClient } from '../ness'
 import { ReviewStatusIcon } from '../review/ReviewStatusIcon'
-import { c } from '../theme'
 import { AgentIcon } from './AgentIcon'
+
+const KIND_ICONS: Record<TabKindIconName, typeof FileText> = { SquareTerminal, Globe, GitCompare, FileText }
 
 export function TabKindIcon({
   tab,
   client,
   worktreePath,
+  color,
   size = 12
 }: {
   tab: Pick<TerminalTab, 'type' | 'agentKind'>
   client: NessClient
   worktreePath: string
+  /** The row's text colour (desktop: currentColor). */
+  color: string
   size?: number
 }) {
-  switch (tab.type) {
+  const spec = tabKindIconSpec(tab.type)
+  switch (spec.kind) {
     case 'agent':
-    case 'json-claude':
       return <AgentIcon kind={tab.agentKind ?? 'claude'} size={size} />
-    case 'shell':
-      return <SquareTerminal color={c.dim} size={size} />
-    case 'diff':
-      return <FileDiff color={c.dim} size={size} />
-    case 'file':
-      return <FileText color={c.dim} size={size} />
-    case 'browser':
-      return <Globe color={c.dim} size={size} />
     case 'review':
-      return <ReviewStatusIcon client={client} worktreePath={worktreePath} size={size} showNone />
-    default:
-      return null
+      return <ReviewStatusIcon client={client} worktreePath={worktreePath} size={size} color={color} showNone />
+    case 'lucide': {
+      const Icon = KIND_ICONS[spec.icon]
+      return <Icon color={color} size={size} />
+    }
   }
 }

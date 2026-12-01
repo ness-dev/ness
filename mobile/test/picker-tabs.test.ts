@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { PaneNode, TerminalTab } from '../../src/shared/state/terminals'
 import { worktreeTabEntries, type WorktreeTabEntry } from '../../src/renderer/worktree-tab-entries'
-import { nestedTabA11yLabel, nestedTabStatus, showsNestedTabs, tabKindLabel, visibleTabEntries } from '../src/picker-tabs'
+import { nestedTabA11yLabel, showsNestedTabs, tabKindLabel, visibleTabEntries } from '../src/picker-tabs'
 import { applyProjectAccordion, buildWorktreeListBase } from '../../src/renderer/worktree-list-model'
 import type { Worktree } from '../../src/shared/state/worktrees'
 
@@ -47,32 +47,6 @@ describe('visibleTabEntries', () => {
   })
 })
 
-describe('nestedTabStatus', () => {
-  it('maps agent/chat PTY statuses like the desktop', () => {
-    expect(nestedTabStatus(tab('a', 'agent'), 'processing', false, false)).toBe('working')
-    expect(nestedTabStatus(tab('a'), 'waiting', false, false)).toBe('waiting')
-    expect(nestedTabStatus(tab('a'), 'needs-approval', false, false)).toBe('needs-approval')
-    expect(nestedTabStatus(tab('a'), 'idle', false, false)).toBeNull()
-  })
-  it('shells show only a running command (or asleep)', () => {
-    expect(nestedTabStatus(tab('s', 'shell'), 'processing', true, false)).toBe('running')
-    expect(nestedTabStatus(tab('s', 'shell'), 'processing', false, false)).toBeNull()
-    expect(nestedTabStatus(tab('s', 'shell', 'asleep'), undefined, false, false)).toBe('asleep')
-  })
-  it('an exited chat session reads exited; only chats can', () => {
-    expect(nestedTabStatus(tab('c'), 'idle', false, true)).toBe('exited')
-    expect(nestedTabStatus(tab('a', 'agent'), 'idle', false, true)).toBeNull()
-  })
-  it('asleep, but attention wins over it', () => {
-    expect(nestedTabStatus(tab('c', 'json-claude', 'asleep'), undefined, false, false)).toBe('asleep')
-    expect(nestedTabStatus(tab('c', 'json-claude', 'asleep'), 'needs-approval', false, false)).toBe('needs-approval')
-  })
-  it('file and diff tabs have no status', () => {
-    expect(nestedTabStatus(tab('f', 'file'), undefined, false, false)).toBeNull()
-    expect(nestedTabStatus(tab('d', 'diff'), undefined, false, false)).toBeNull()
-  })
-})
-
 describe('tabKindLabel', () => {
   it('names each kind for VoiceOver', () => {
     expect(tabKindLabel({ type: 'json-claude' })).toBe('Chat')
@@ -83,11 +57,21 @@ describe('tabKindLabel', () => {
 
 describe('nestedTabA11yLabel', () => {
   it('reads kind, title and status', () => {
-    expect(nestedTabA11yLabel({ type: 'json-claude' }, 'Fix login', 'needs-approval')).toBe('Chat: Fix login, Needs approval')
+    expect(nestedTabA11yLabel({ type: 'json-claude' }, 'Fix login', 'Needs approval')).toBe('Chat: Fix login, Needs approval')
+  })
+  it('says an exited chat has exited, though the row draws no mark (desktop parity)', () => {
+    expect(nestedTabA11yLabel({ type: 'json-claude' }, 'Fix', null, true)).toBe('Chat: Fix, Exited')
+  })
+  it("doesn't voice a trailing ellipsis", () => {
+    expect(nestedTabA11yLabel({ type: 'agent' }, 'Build', 'Working...')).toBe('Terminal agent: Build, Working')
+  })
+  it('says a slept tab is asleep (the row only dims its label), unless a status mark speaks', () => {
+    expect(nestedTabA11yLabel({ type: 'shell', mode: 'asleep' }, 'Shell', null)).toBe('Shell, Asleep')
+    expect(nestedTabA11yLabel({ type: 'json-claude', mode: 'asleep' }, 'Fix', 'Needs approval')).toBe('Chat: Fix, Needs approval')
   })
   it('does not repeat a title that is just the kind', () => {
     expect(nestedTabA11yLabel({ type: 'shell' }, 'Shell', null)).toBe('Shell')
-    expect(nestedTabA11yLabel({ type: 'json-claude' }, 'Chat', 'waiting')).toBe('Chat, Waiting for input')
+    expect(nestedTabA11yLabel({ type: 'json-claude' }, 'Chat', 'Waiting for input')).toBe('Chat, Waiting for input')
   })
 })
 

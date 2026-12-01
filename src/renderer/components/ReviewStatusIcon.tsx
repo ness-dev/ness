@@ -1,10 +1,22 @@
 import { CircleAlert, CircleCheck, ListChecks, Loader2, MessageSquare } from 'lucide-react'
 import { useLatestAgentReviewStatus, useTerminalStatus } from '../store'
-import { REVIEW_VERDICT_LABELS } from '../../shared/review-format'
+import { reviewIconSpec, type IndicatorColor, type ReviewIconName } from '../tab-indicators'
+
+const ICONS: Record<ReviewIconName, typeof ListChecks> = { Loader2, ListChecks, CircleCheck, CircleAlert, MessageSquare }
+// Literal, so Tailwind's scanner sees them.
+const TEXT_COLOR: Record<IndicatorColor, string> = {
+  success: 'text-success',
+  warning: 'text-warning',
+  danger: 'text-danger',
+  accent: 'text-accent',
+  info: 'text-info',
+  'fg-bright': 'text-fg-bright'
+}
 
 /** Icon for a Review tab that reflects the worktree's latest agent review:
  *  in progress, or the verdict it came back with. A dot marks a review
- *  that hasn't been delivered yet. */
+ *  that hasn't been delivered yet. The mapping is tab-indicators.ts
+ *  reviewIconSpec, shared with the mobile app. */
 export function ReviewStatusIcon({
   worktreePath,
   className,
@@ -18,44 +30,24 @@ export function ReviewStatusIcon({
 }): JSX.Element | null {
   const { kind, unsent, reviewerTabId } = useLatestAgentReviewStatus(worktreePath)
   const reviewerStatus = useTerminalStatus(reviewerTabId ?? '')
-
-  let icon: JSX.Element
-  let label: string
-  switch (kind) {
-    case 'none':
-      return hideWhenNone ? null : <ListChecks className={className} />
-    case 'reviewing':
-      // A reviewer that has gone idle without submitting has stalled; a
-      // spinner there would never stop.
-      if (reviewerStatus === 'processing') {
-        icon = <Loader2 className={`${className} animate-spin text-accent`} />
-        label = 'Agent review in progress'
-      } else if (reviewerStatus === 'needs-approval') {
-        icon = <ListChecks className={`${className} text-danger animate-pulse`} />
-        label = 'Agent review waiting for approval'
-      } else {
-        icon = <ListChecks className={`${className} text-accent opacity-60`} />
-        label = 'Agent review requested, reviewer idle'
-      }
-      break
-    case 'approve':
-      icon = <CircleCheck className={`${className} text-success`} />
-      label = REVIEW_VERDICT_LABELS.approve
-      break
-    case 'changes-requested':
-      icon = <CircleAlert className={`${className} text-warning`} />
-      label = REVIEW_VERDICT_LABELS['changes-requested']
-      break
-    case 'comment':
-      icon = <MessageSquare className={`${className} text-info`} />
-      label = REVIEW_VERDICT_LABELS.comment
-      break
-  }
-  if (unsent) label += ' · not sent'
+  const spec = reviewIconSpec({ kind, unsent }, reviewerStatus, !hideWhenNone)
+  if (!spec) return null
+  // No review: the plain kind icon, in the row's colour.
+  if (kind === 'none') return <ListChecks className={className} />
+  const Icon = ICONS[spec.icon]
+  const cls = [
+    className,
+    spec.spin && 'animate-spin',
+    spec.color && TEXT_COLOR[spec.color],
+    spec.pulse && 'animate-pulse',
+    spec.faded && 'opacity-60'
+  ]
+    .filter(Boolean)
+    .join(' ')
   return (
-    <span className="relative inline-flex shrink-0" title={label} aria-label={label}>
-      {icon}
-      {unsent && (
+    <span className="relative inline-flex shrink-0" title={spec.label} aria-label={spec.label}>
+      <Icon className={cls} />
+      {spec.unsent && (
         <span className="absolute -top-0.5 -right-0.5 w-1.5 h-1.5 rounded-full bg-warning" />
       )}
     </span>

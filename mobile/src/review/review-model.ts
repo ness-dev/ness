@@ -2,7 +2,6 @@
 // unified diff, what the counters say, and how a review's status maps to
 // an icon. No React or RN here, so test/review-model.test.ts covers it.
 import { placeComment, splitLines } from '../../../src/shared/review-anchor'
-import { REVIEW_VERDICT_LABELS } from '../../../src/shared/review-format'
 import { latestAgentReviewStatus, type ReviewStatus } from '../../../src/shared/review-status'
 import type { AppState } from '../../../src/shared/state'
 import type { ReviewComment, ReviewSubmission } from '../../../src/shared/state/reviews'
@@ -105,54 +104,7 @@ export function reviewScope(tab: Pick<TerminalTab, 'reviewFromCommit' | 'reviewT
   return { kind: 'range', from, to }
 }
 
-export type ReviewIconName = 'Loader2' | 'ListChecks' | 'CircleCheck' | 'CircleAlert' | 'MessageSquare'
 export type ReviewTone = 'accent' | 'danger' | 'success' | 'warning' | 'info' | 'dim'
-
-export interface ReviewIconSpec {
-  icon: ReviewIconName
-  tone: ReviewTone
-  spin?: boolean
-  pulse?: boolean
-  /** Rendered at reduced opacity (a requested review whose reviewer idles). */
-  faded?: boolean
-  /** VoiceOver label; ends in "· not sent" when `unsent`. */
-  label: string
-  unsent: boolean
-}
-
-/** ReviewStatusIcon's mapping (renderer/components/ReviewStatusIcon.tsx),
- *  with the reviewer tab's live status deciding a 'reviewing' icon. Shared
- *  by the tab strip and the worktree picker so both always agree. `none`
- *  is null unless `showNone` (a Review tab still wants its kind icon). */
-export function reviewIconSpec(
-  status: Pick<ReviewStatus, 'kind' | 'unsent'>,
-  reviewerStatus: PtyStatus | undefined,
-  showNone = false
-): ReviewIconSpec | null {
-  let spec: Omit<ReviewIconSpec, 'unsent'>
-  switch (status.kind) {
-    case 'none':
-      if (!showNone) return null
-      return { icon: 'ListChecks', tone: 'dim', label: 'No agent review', unsent: false }
-    case 'reviewing':
-      // A reviewer that went idle without submitting has stalled; a
-      // spinner there would never stop.
-      if (reviewerStatus === 'processing') spec = { icon: 'Loader2', tone: 'accent', spin: true, label: 'Agent review in progress' }
-      else if (reviewerStatus === 'needs-approval') spec = { icon: 'ListChecks', tone: 'danger', pulse: true, label: 'Agent review waiting for approval' }
-      else spec = { icon: 'ListChecks', tone: 'accent', faded: true, label: 'Agent review requested, reviewer idle' }
-      break
-    case 'approve':
-      spec = { icon: 'CircleCheck', tone: 'success', label: REVIEW_VERDICT_LABELS.approve }
-      break
-    case 'changes-requested':
-      spec = { icon: 'CircleAlert', tone: 'warning', label: REVIEW_VERDICT_LABELS['changes-requested'] }
-      break
-    case 'comment':
-      spec = { icon: 'MessageSquare', tone: 'info', label: REVIEW_VERDICT_LABELS.comment }
-      break
-  }
-  return { ...spec, label: status.unsent ? `${spec.label} · not sent` : spec.label, unsent: status.unsent }
-}
 
 /** A worktree's latest agent review as the sidebar (and its Review tab)
  *  shows it, read straight from a backend's state: the same

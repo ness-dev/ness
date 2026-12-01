@@ -49,10 +49,11 @@ import { DemoBadge } from '../demo/DemoUI'
 import { DEMO_BACKEND_ID } from '../demo/constants'
 import { tokenColor, tw } from '../tw'
 import { Pulse, Spin } from './Spin'
-import { ReviewStatusGlyph } from '../review/ReviewStatusIcon'
-import { reviewIconSpec, worktreeReviewStatus } from '../review/review-model'
+import { ReviewStatusGlyph, indicatorColor } from '../review/ReviewStatusIcon'
+import { worktreeReviewStatus } from '../review/review-model'
+import { reviewIconSpec, tabStatusSpec, type TabStatusSpec } from '../../../src/renderer/tab-indicators'
 import { applyFolds, projectRowA11y, projectTap, worktreeRowA11y } from '../picker-selection'
-import { nestedTabA11yLabel, nestedTabStatus, showsNestedTabs, visibleTabEntries } from '../picker-tabs'
+import { nestedTabA11yLabel, showsNestedTabs, visibleTabEntries } from '../picker-tabs'
 import { useNess, type NessClient } from '../ness'
 import { TabKindIcon } from './TabKindIcon'
 import { worktreeTabEntries } from '../../../src/renderer/worktree-tab-entries'
@@ -922,24 +923,29 @@ const NestedTabRow = memo(function NestedTabRow({
 }) {
   // Per-tab primitives: only this tab's own status changes re-render it.
   const pty = useNess(client, (st) => st.terminals.statuses[tab.id])
-  const shellRunning = useNess(client, (st) => tab.type === 'shell' && !!st.terminals.shellActivity[tab.id]?.active)
+  const shellActive = useNess(client, (st) => tab.type === 'shell' && !!st.terminals.shellActivity[tab.id]?.active)
+  const shellProcess = useNess(client, (st) => (tab.type === 'shell' ? st.terminals.shellActivity[tab.id]?.processName : undefined))
+  const status = tabStatusSpec(tab.type, pty, { active: shellActive, processName: shellProcess })
+  // No mark, as on the desktop; VoiceOver still hears it.
   const exited = useNess(client, (st) => tab.type === 'json-claude' && st.jsonClaude.sessions[tab.id]?.state === 'exited')
-  const status = nestedTabStatus(tab, pty, shellRunning, exited)
   const title = tab.customLabel ?? tab.label
   const asleep = tab.mode === 'asleep'
+  // WorktreeTabRows: text-fg-bright when active, else text-muted; the kind
+  // icon takes the same colour (currentColor). Asleep dims only the label.
+  const rowColor = active ? c.fgBright : c.muted
   return (
     <Pressable
       onPress={() => onSelectTab(path, tab.id)}
       accessibilityRole="button"
-      accessibilityLabel={nestedTabA11yLabel(tab, title, status)}
+      accessibilityLabel={nestedTabA11yLabel(tab, title, status?.label ?? null, exited)}
       accessibilityHint="Opens this tab"
       accessibilityState={{ selected: active }}
       style={({ pressed }) => [s.tabRow, active && { backgroundColor: alpha(c.panelRaised, 0.8) }, pressed && !active && { backgroundColor: c.panelRaised }]}
     >
-      <TabKindIcon tab={tab} client={client} worktreePath={path} />
-      <TabStatusMark status={status} />
+      <TabKindIcon tab={tab} client={client} worktreePath={path} color={rowColor} />
+      <TabStatusMark spec={status} />
       <Text
-        style={[{ fontSize: fs.sm, color: active ? c.fgBright : c.muted, flexShrink: 1 }, asleep && { fontStyle: 'italic', color: c.dim }]}
+        style={[{ fontSize: fs.sm, color: rowColor, flexShrink: 1 }, asleep && { fontStyle: 'italic', color: c.dim }]}
         numberOfLines={1}
       >
         {title}
@@ -948,38 +954,21 @@ const NestedTabRow = memo(function NestedTabRow({
   )
 })
 
-/** Desktop TabStatus: spinners for work in progress, dots for waiting /
- *  needs approval; plus a hollow dot for an exited chat and a moon for
- *  asleep, which the desktop conveys elsewhere. */
-function TabStatusMark({ status }: { status: ReturnType<typeof nestedTabStatus> }) {
-  switch (status) {
-    case 'working':
-      return (
-        <Spin>
-          <Loader2 color={c.success} size={10} />
-        </Spin>
-      )
-    case 'running':
-      return (
-        <Spin>
-          <Loader2 color={c.fgBright} size={10} />
-        </Spin>
-      )
-    case 'waiting':
-      return <View style={[s.tabDot, { backgroundColor: c.warning }]} />
-    case 'needs-approval':
-      return (
-        <Pulse>
-          <View style={[s.tabDot, { backgroundColor: c.danger }]} />
-        </Pulse>
-      )
-    case 'exited':
-      return <View style={[s.tabDot, { borderWidth: 1, borderColor: c.danger }]} />
-    case 'asleep':
-      return <Moon color={c.faint} size={10} />
-    default:
-      return null
+/** The desktop's TabStatus, from the shared tabStatusSpec: a spinner while
+ *  working (or a shell runs a command), a dot while waiting or needing
+ *  approval, nothing otherwise. */
+function TabStatusMark({ spec }: { spec: TabStatusSpec | null }) {
+  if (!spec) return null
+  const color = indicatorColor(spec.color)
+  if (spec.shape === 'spinner') {
+    return (
+      <Spin>
+        <Loader2 color={color} size={10} />
+      </Spin>
+    )
   }
+  const dot = <View style={[s.tabDot, { backgroundColor: color }]} />
+  return spec.pulse ? <Pulse>{dot}</Pulse> : dot
 }
 
 // ── action sheet (WorktreeActionSheet.tsx) ──────────────────────────────
