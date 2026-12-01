@@ -1,5 +1,6 @@
-// The Review tab's pure logic: comments → diff rows, counters, scope, the
-// status icon mapping, and the review page's HTML hooks.
+// The Review tab's pure logic: comments → diff rows, counters, scope, and
+// the review page's HTML hooks. (The status icon mapping is shared with the
+// desktop: src/renderer/tab-indicators.test.ts.)
 import { describe, expect, it } from 'vitest'
 import type { ReviewComment, ReviewSubmission } from '../../src/shared/state/reviews'
 import { initialState, rootReducer, type AppState } from '../../src/shared/state'
@@ -13,7 +14,6 @@ import {
   reviewedCount,
   worktreeReviewStatus,
   placeCommentsInDiff,
-  reviewIconSpec,
   reviewScope,
   reviewerActivity,
   sortThreads,
@@ -117,30 +117,7 @@ describe('reviewScope', () => {
   })
 })
 
-describe('reviewIconSpec', () => {
-  it('maps a verdict like ReviewStatusIcon', () => {
-    expect(reviewIconSpec({ kind: 'approve', unsent: false }, undefined)).toMatchObject({ icon: 'CircleCheck', tone: 'success', label: 'Approved' })
-    expect(reviewIconSpec({ kind: 'changes-requested', unsent: true }, undefined)).toMatchObject({
-      icon: 'CircleAlert',
-      tone: 'warning',
-      unsent: true,
-      label: 'Changes requested · not sent'
-    })
-    expect(reviewIconSpec({ kind: 'comment', unsent: false }, undefined)).toMatchObject({ icon: 'MessageSquare', tone: 'info' })
-  })
-
-  it('follows the reviewer while a review is in progress', () => {
-    expect(reviewIconSpec({ kind: 'reviewing', unsent: false }, 'processing')).toMatchObject({ icon: 'Loader2', spin: true })
-    expect(reviewIconSpec({ kind: 'reviewing', unsent: false }, 'needs-approval')).toMatchObject({ icon: 'ListChecks', tone: 'danger', pulse: true })
-    // An idle reviewer has stalled: no spinner that would never stop.
-    expect(reviewIconSpec({ kind: 'reviewing', unsent: false }, 'waiting')).toMatchObject({ icon: 'ListChecks', faded: true })
-  })
-
-  it('draws nothing for no review unless asked to', () => {
-    expect(reviewIconSpec({ kind: 'none', unsent: false }, undefined)).toBeNull()
-    expect(reviewIconSpec({ kind: 'none', unsent: false }, undefined, true)).toMatchObject({ icon: 'ListChecks', tone: 'dim' })
-  })
-
+describe('reviewer activity', () => {
   it('describes the reviewer', () => {
     expect(reviewerActivity('processing')).toMatchObject({ busy: true, text: 'Reviewer is working' })
     expect(reviewerActivity('needs-approval').text).toBe('Reviewer needs your approval')

@@ -923,7 +923,7 @@ reuses code from `src/`: the state slices + `rootReducer`, the WebSocket
 transport, `renderer/build-backend.ts` (its **only** way to call the
 server — never a hand-written channel string), and pure renderer modules
 (`merge-backend-states`, `worktree-list-model`, `turn-collapse`,
-`tool-display`, `chat-image-src`, `themes`, `theme-apply`). A change to any
+`tool-display`, `chat-image-src`, `themes`, `theme-apply`, `tab-indicators`). A change to any
 of those, or to a request handler, can break the phone without touching
 `mobile/`. CI guards it in four steps:
 
