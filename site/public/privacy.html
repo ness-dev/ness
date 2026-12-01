@@ -135,10 +135,12 @@
 
     <h3>Notifications</h3>
     <p>
-      The app doesn't currently register for push notifications or send a
-      device token anywhere. If we add push notifications later, they'll be
-      delivered through Apple's push service (and possibly Expo's), and we'll
-      update this policy to say exactly what's in them first.
+      The app includes iOS notification support for a future feature, but it
+      doesn't use it yet. It doesn't ask for notification permission,
+      register for push notifications, or send a device token anywhere. If we
+      add push notifications later, they'll be delivered through Apple's push
+      service (and possibly Expo's), and we'll update this policy to say
+      exactly what's in them first.
     </p>
 
     <h3>App updates</h3>
@@ -176,8 +178,10 @@
         It doesn't send anything about you.
       </li>
       <li>
-        <strong>Optional tools</strong>, like the companion <code>loch</code> binary, come
-        from GitHub releases, and only when you choose to install them.
+        <strong>Optional tools and remote installs</strong>: the companion <code>loch</code>
+        binary, or <code>harness-server</code> when you add a backend over SSH (the
+        remote machine downloads the install script and the server from GitHub).
+        These only happen when you start them.
       </li>
     </ul>
     <p>
