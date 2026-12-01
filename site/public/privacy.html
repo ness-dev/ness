@@ -1,0 +1,278 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Privacy policy — Ness</title>
+  <meta name="description" content="What the Ness desktop app, harness-server, and the Ness iOS app do with your data. Short version: it stays on your own machines." />
+
+  <meta property="og:site_name" content="Ness" />
+  <meta property="og:title" content="Privacy policy — Ness" />
+  <meta property="og:description" content="What the Ness desktop app, harness-server, and the Ness iOS app do with your data. Short version: it stays on your own machines." />
+  <meta property="og:image" content="https://getness.dev/og-image.png?v=ness" />
+  <meta property="og:url" content="https://getness.dev/privacy.html" />
+  <meta property="og:type" content="website" />
+  <link rel="canonical" href="https://getness.dev/privacy.html" />
+
+  <link rel="icon" type="image/png" href="icon.png" />
+  <link rel="apple-touch-icon" href="apple-touch-icon.png" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+
+  <style>
+    html, body { font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: #0a0a0a; color: #e5e5e5; }
+    code, pre { font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .gradient-text { color: #4ade80; }
+    .grid-bg {
+      background-image:
+        radial-gradient(circle at 50% 0%, rgba(74, 222, 128, 0.08), transparent 50%),
+        radial-gradient(circle at 0% 100%, rgba(34, 197, 94, 0.06), transparent 50%);
+    }
+    .prose-custom h2 { color: #f5f5f5; font-size: 1.375rem; font-weight: 700; margin: 2.75rem 0 1rem; }
+    .prose-custom h3 { color: #e5e5e5; font-size: 1.0625rem; font-weight: 600; margin: 1.75rem 0 0.5rem; }
+    .prose-custom p { color: #a3a3a3; line-height: 1.75; margin-bottom: 1rem; }
+    .prose-custom p strong, .prose-custom li strong { color: #f5f5f5; font-weight: 600; }
+    .prose-custom code { background: #1f1f1f; color: #f5f5f5; padding: 0.125rem 0.375rem; border-radius: 0.25rem; font-size: 0.875em; }
+    .prose-custom ul { color: #a3a3a3; line-height: 1.75; margin-bottom: 1rem; padding-left: 1.5rem; list-style: disc; }
+    .prose-custom li { margin-bottom: 0.5rem; }
+    .prose-custom a { color: #4ade80; }
+    .prose-custom a:hover { color: #86efac; }
+  </style>
+</head>
+<body class="min-h-screen grid-bg">
+
+  <!-- Nav -->
+  <nav class="max-w-6xl mx-auto px-6 py-6 flex items-center justify-between relative z-30">
+    <a href="/" class="flex items-center gap-3">
+      <img src="mark.svg" alt="Ness icon" class="w-9" />
+      <span class="text-xl font-bold">Ness</span>
+    </a>
+    <div class="hidden sm:flex items-center gap-6 text-sm text-neutral-400">
+      <a href="/#highlights" class="hover:text-neutral-100 transition-colors">Features</a>
+      <a href="/guide.html" class="hover:text-neutral-100 transition-colors">Guide</a>
+      <a href="/#install" class="hover:text-neutral-100 transition-colors">Install</a>
+      <a href="https://github.com/ness-dev/ness" class="hover:text-neutral-100 transition-colors">GitHub</a>
+    </div>
+    <button
+      id="mobile-menu-toggle"
+      type="button"
+      aria-label="Open menu"
+      aria-expanded="false"
+      aria-controls="mobile-menu"
+      class="sm:hidden p-2 -mr-2 text-neutral-400 hover:text-neutral-100 transition-colors"
+    ></button>
+    <div
+      id="mobile-menu"
+      class="hidden sm:hidden absolute top-full left-0 right-0 mx-4 mt-1 bg-[#0a0a0a]/95 backdrop-blur border border-neutral-800 rounded-lg shadow-xl overflow-hidden"
+    >
+      <nav class="flex flex-col py-2 text-sm text-neutral-400">
+        <a href="/#highlights" class="px-4 py-3 hover:bg-neutral-800/50 hover:text-neutral-100 transition-colors">Features</a>
+        <a href="/guide.html" class="px-4 py-3 hover:bg-neutral-800/50 hover:text-neutral-100 transition-colors">Guide</a>
+        <a href="/#install" class="px-4 py-3 hover:bg-neutral-800/50 hover:text-neutral-100 transition-colors">Install</a>
+        <a href="https://github.com/ness-dev/ness" class="px-4 py-3 hover:bg-neutral-800/50 hover:text-neutral-100 transition-colors">GitHub</a>
+      </nav>
+    </div>
+  </nav>
+
+  <!-- Hero -->
+  <section class="max-w-3xl mx-auto px-6 pt-12 pb-8">
+    <div class="text-xs uppercase tracking-widest text-neutral-500 mb-4">Privacy policy</div>
+    <h1 class="text-5xl md:text-6xl font-extrabold tracking-tight mb-6 leading-tight">
+      Your data stays on<br />
+      <span class="gradient-text">your machines.</span>
+    </h1>
+    <p class="text-lg text-neutral-400 leading-relaxed">
+      This policy covers the Ness desktop app, <code class="text-base">harness-server</code>
+      (Ness without a window), and the Ness iOS app. Ness has no accounts, no
+      ads, no analytics, and no crash reporting. We don't collect, sell, or
+      share personal data, and we don't run a server that your data passes through.
+    </p>
+    <p class="text-sm text-neutral-500 mt-6">Effective December 1, 2026</p>
+  </section>
+
+  <article class="max-w-3xl mx-auto px-6 pb-8 prose-custom">
+
+    <h2>How Ness works</h2>
+    <p>
+      Ness is an open-source app that runs coding agents like Claude Code and
+      Codex on your own computer. The desktop app or <code>harness-server</code>
+      is the <strong>backend</strong>. It runs on a machine you control, and your
+      repositories, conversations, terminals, and settings live on that machine.
+      The iOS app and the browser client are <strong>clients</strong> that connect
+      to the backend you choose.
+    </p>
+    <p>
+      The people who make Ness never see any of this. There's no Ness-operated
+      server in the middle.
+    </p>
+
+    <h2>The iOS app</h2>
+
+    <h3>Connecting to your backend</h3>
+    <p>
+      You pair the app with your backend by scanning a QR code or entering its
+      address and a pairing token. After that, the app talks <strong>directly</strong>
+      to that address, on your local network, over a VPN like Tailscale, or
+      over any other route you set up. Chat messages, code, diffs, terminal
+      output, and commands only travel between your phone and your own machine.
+    </p>
+
+    <h3>What's stored on your phone</h3>
+    <ul>
+      <li><strong>Backend addresses and pairing tokens</strong>, kept in the iOS Keychain (via <code>expo-secure-store</code>).</li>
+      <li><strong>Interface preferences</strong>, like which tab was open last and which panels are collapsed, kept in the app's local storage.</li>
+    </ul>
+    <p>Deleting the app removes these.</p>
+
+    <h3>Camera and photos</h3>
+    <p>
+      The app uses the camera to <strong>scan the pairing QR code</strong>. If you
+      attach a photo to a message, the app asks for access to your camera or
+      photo library, and only the photo you pick is used. It's sent to
+      your own backend, like the rest of the message. You can turn these
+      permissions off at any time in iOS Settings.
+    </p>
+
+    <h3>Notifications</h3>
+    <p>
+      The app doesn't currently register for push notifications or send a
+      device token anywhere. If we add push notifications later, they'll be
+      delivered through Apple's push service (and possibly Expo's), and we'll
+      update this policy to say exactly what's in them first.
+    </p>
+
+    <h3>App updates</h3>
+    <p>
+      The app gets small updates to its code from Expo's update service (EAS
+      Update). When it checks for or downloads an update, Expo gets the usual
+      request details, like your IP address, the app version, the platform, and
+      the update channel. The request contains none of your work. Expo's
+      handling of that data is covered by
+      <a href="https://expo.dev/privacy">Expo's privacy policy</a>.
+    </p>
+
+    <h3>The demo</h3>
+    <p>
+      "Try the demo" runs a made-up workspace built into the app. It doesn't
+      use the network.
+    </p>
+
+    <h2>The desktop app and harness-server</h2>
+    <p>Everything Ness stores lives on your machine. Ness makes these outbound requests:</p>
+    <ul>
+      <li>
+        <strong>GitHub</strong>, using the token you provide (or the one the <code>gh</code>
+        CLI already has). This is how Ness shows pull requests, CI status, and reviews.
+        The token is encrypted on disk with the operating system's keychain.
+        Requests go straight from your machine to GitHub.
+      </li>
+      <li>
+        <strong>Update checks</strong>. The desktop app looks for new releases on GitHub
+        (<code>github.com/ness-dev/ness</code>) and downloads them from there.
+      </li>
+      <li>
+        <strong>Announcements</strong>. Every few hours the app downloads a
+        small public news feed from <code>getness.dev/announcements.json</code>.
+        It doesn't send anything about you.
+      </li>
+      <li>
+        <strong>Optional tools</strong>, like the companion <code>loch</code> binary, come
+        from GitHub releases, and only when you choose to install them.
+      </li>
+    </ul>
+    <p>
+      None of these requests include your code or conversations, and as with
+      any request, GitHub and our web host see the usual request details like
+      your IP address.
+    </p>
+
+    <h2>Claude, Codex, and other AI providers</h2>
+    <p>
+      Ness runs the agents (Claude Code, Codex, and so on) under
+      <strong>your own</strong> account with that provider. What you send an
+      agent, including photos you attach from your phone, goes from your backend
+      to that provider (for example, Anthropic or OpenAI) the same way it would
+      if you ran the agent yourself. That's governed by your agreement with the
+      provider and their privacy policy, not by Ness.
+    </p>
+
+    <h2>What we don't do</h2>
+    <ul>
+      <li>No accounts or sign-up.</li>
+      <li>No analytics, telemetry, crash reporting, or advertising SDKs.</li>
+      <li>No tracking across apps or websites, and no selling or sharing personal data.</li>
+    </ul>
+    <p>
+      Ness is open source, so you can check all of this in the code at
+      <a href="https://github.com/ness-dev/ness">github.com/ness-dev/ness</a>.
+    </p>
+
+    <h2>Children</h2>
+    <p>
+      Ness is a developer tool and isn't directed at children under 13. We don't
+      knowingly collect information from anyone, children included.
+    </p>
+
+    <h2>Changes to this policy</h2>
+    <p>
+      If what Ness does with data changes, we'll update this page and the date
+      at the top before the change ships. You can see every past version in
+      the site's history on GitHub.
+    </p>
+
+    <h2>Contact</h2>
+    <p>
+      For questions about this policy or privacy in Ness, please
+      <a href="https://github.com/ness-dev/ness/issues">open an issue on GitHub</a>.
+    </p>
+  </article>
+
+  <!-- Footer -->
+  <footer class="border-t border-neutral-900 mt-20">
+    <div class="max-w-6xl mx-auto px-6 py-10 flex flex-col md:flex-row items-center justify-between gap-4 text-sm text-neutral-600">
+      <div class="flex items-center gap-2">
+        <img src="mark.svg" alt="" class="w-5" />
+        <span>Ness · Open source · MIT</span>
+      </div>
+      <div class="flex flex-wrap items-center justify-center gap-x-6 gap-y-2">
+        <a href="/guide.html" class="hover:text-neutral-300 transition-colors">Guide</a>
+        <a href="https://github.com/ness-dev/ness" class="hover:text-neutral-300 transition-colors">GitHub</a>
+        <a href="/releases.html" class="hover:text-neutral-300 transition-colors">Release notes</a>
+        <a href="https://github.com/ness-dev/ness/releases" class="hover:text-neutral-300 transition-colors">Downloads</a>
+        <a href="/privacy.html" class="hover:text-neutral-300 transition-colors">Privacy</a>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    (function () {
+      var btn = document.getElementById('mobile-menu-toggle');
+      var menu = document.getElementById('mobile-menu');
+      if (!btn || !menu) return;
+      var iconMenu = '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>';
+      var iconX = '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M6 18L18 6"/></svg>';
+      btn.innerHTML = iconMenu;
+      var open = false;
+      function setOpen(next) {
+        open = next;
+        menu.classList.toggle('hidden', !open);
+        btn.innerHTML = open ? iconX : iconMenu;
+        btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+        btn.setAttribute('aria-label', open ? 'Close menu' : 'Open menu');
+        document.body.classList.toggle('overflow-hidden', open);
+      }
+      btn.addEventListener('click', function (e) { e.stopPropagation(); setOpen(!open); });
+      document.addEventListener('mousedown', function (e) {
+        if (!open) return;
+        if (!menu.contains(e.target) && !btn.contains(e.target)) setOpen(false);
+      });
+      document.addEventListener('keydown', function (e) {
+        if (open && e.key === 'Escape') setOpen(false);
+      });
+      menu.querySelectorAll('a').forEach(function (a) {
+        a.addEventListener('click', function () { setOpen(false); });
+      });
+    })();
+  </script>
+</body>
+</html>
