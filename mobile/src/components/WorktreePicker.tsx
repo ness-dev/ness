@@ -203,7 +203,14 @@ export function WorktreePicker({
     node.measureLayout(content, (_x, y, _w, h) => {
       if (openScrollDone.current) return
       openScrollDone.current = true
-      const to = openScrollTarget({ rowTop: y, rowHeight: h, viewportHeight: viewportH.current, contentHeight: contentH.current })
+      // Measured against the list's inner View; scrollTo works in the
+      // content container's frame, which adds the list padding around it.
+      const to = openScrollTarget({
+        rowTop: y + LIST_PAD_TOP,
+        rowHeight: h,
+        viewportHeight: viewportH.current,
+        contentHeight: contentH.current + LIST_PAD_TOP + LIST_PAD_BOTTOM
+      })
       if (to !== null) scrollRef.current?.scrollTo({ y: to, animated: false })
     })
   }, [])
@@ -303,7 +310,7 @@ export function WorktreePicker({
       </View>
       <ScrollView
         ref={scrollRef}
-        contentContainerStyle={{ paddingVertical: 6, paddingBottom: 40 }}
+        contentContainerStyle={{ paddingTop: LIST_PAD_TOP, paddingBottom: LIST_PAD_BOTTOM }}
         keyboardShouldPersistTaps="handled"
         onLayout={(e) => {
           viewportH.current = e.nativeEvent.layout.height
@@ -453,6 +460,9 @@ function GroupHeader({ label, count, collapsed, onPress }: { label: string; coun
     </Pressable>
   )
 }
+
+const LIST_PAD_TOP = 6
+const LIST_PAD_BOTTOM = 40
 
 /** Where the active Block reports itself, for the open scroll. */
 const ActiveBlockContext = createContext<((node: React.ComponentRef<typeof View> | null) => void) | null>(null)
