@@ -22,6 +22,8 @@ export interface WorktreeRowAction {
   /** Desktop: right-click menu only, never a hover icon. Touch still lists
    *  it in the action sheet, which is touch's stand-in for right-click. */
   menuOnly?: boolean
+  /** Desktop: a hover icon that's also listed in the right-click menu. */
+  alsoInMenu?: boolean
   /** The event is only supplied by surfaces that have one to give — the
    *  desktop icon buttons pass it so snooze can branch on altKey. Sheet and
    *  context-menu callers invoke bare. */
@@ -37,6 +39,8 @@ export interface WorktreeRowActionHandlers {
   onPrune?: () => void
   onDelete?: () => void
   onTogglePin?: () => void
+  /** Start a worktree in this row's repo. Right-click menu only. */
+  onNewWorktree?: () => void
 }
 
 export interface WorktreeAliasActionHandlers {
@@ -189,6 +193,11 @@ export function buildPinActions(
           onSelect: () => handlers.onTogglePin!()
         }
   ]
+}
+
+/** Whether a project action belongs in the desktop right-click menu. */
+export function inRowMenu(action: WorktreeRowAction): boolean {
+  return !!action.menuOnly || !!action.alsoInMenu
 }
 
 /** A divider between two runs of menu entries. */

@@ -236,11 +236,18 @@ export function WorktreeList({
     [snoozeDays, backend]
   )
 
+  // Through a ref: App passes a fresh closure each render, and a changing
+  // dep here would rebuild every row's handlers and defeat WorktreeTab's memo.
+  const newWorktreeRef = useRef(onNewWorktree)
+  newWorktreeRef.current = onNewWorktree
+  const canCreate = !!onNewWorktree
+
   const buildRowActionHandlers = useCallback(
     (row: WorktreeRowModel): WorktreeRowActionHandlers => {
       const { worktree, deleting } = row
       const locked = worktree.isMain || deleting
       return {
+        onNewWorktree: canCreate ? () => newWorktreeRef.current?.(worktree.repoRoot) : undefined,
         onContinue: locked || !onContinueWorktree ? undefined : () => beginContinue(worktree.path, worktree.branch),
         onSnooze: locked ? undefined : (e?: ReactMouseEvent) => onSnoozeRow(worktree.path, e),
         onUnsnooze: locked ? undefined : () => void backend.unsnooze(worktree.path),
@@ -260,7 +267,7 @@ export function WorktreeList({
         onDelete: locked || !onDeleteWorktree ? undefined : () => void onDeleteWorktree(worktree.path)
       }
     },
-    [beginContinue, onSnoozeRow, backend, onContinueWorktree, onPruneWorktrees, onDeleteWorktree]
+    [beginContinue, onSnoozeRow, backend, onContinueWorktree, onPruneWorktrees, onDeleteWorktree, canCreate]
   )
 
   // Cached per row object so WorktreeTab's memo holds: rows are
@@ -902,7 +909,8 @@ function RepoHeader({
 }): JSX.Element {
   const touch = variant === 'touch'
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)
-  const menuActions = actions.filter((a) => a.menuOnly)
+  // Actions that are also hover icons lead; the menu-only ones follow.
+  const menuActions = [...actions.filter((a) => a.alsoInMenu), ...actions.filter((a) => a.menuOnly)]
   return (
     // A div, not a <button>, because it holds real buttons and those can't
     // nest — so it carries the button keyboard contract itself.
@@ -967,7 +975,8 @@ function RepoHeader({
           items={menuActions.map((a) => ({
             label: a.label,
             onClick: () => a.onSelect(),
-            danger: a.tone === 'danger'
+            danger: a.tone === 'danger',
+            hotkey: a.hotkey
           }))}
           onClose={() => setMenu(null)}
         />
@@ -976,9 +985,10 @@ function RepoHeader({
   )
 }
 
-/** Project-level actions. "+" is last and quiet on purpose: most worktrees
- *  get started from the project's main chat, so the manual path is a
- *  fallback. */
+/** Project-level actions. "+" is last and quiet on purpose as a hover icon:
+ *  most worktrees get started from the project's main chat, so the manual
+ *  path is a fallback. It still leads the right-click menu, which is where
+ *  people reach for it on a project row. */
 function buildProjectActions(
   repoName: string,
   repoRoots: SectionRepoRoot[],
@@ -1026,7 +1036,14 @@ function buildProjectActions(
     })
   }
   if (onNewWorktree) {
-    out.push({ key: 'project-new', label: 'New worktree', icon: Plus, hotkey: 'newWorktree', onSelect: onNewWorktree })
+    out.push({
+      key: 'project-new',
+      label: 'New worktree',
+      icon: Plus,
+      hotkey: 'newWorktree',
+      alsoInMenu: true,
+      onSelect: onNewWorktree
+    })
   }
   return out
 }

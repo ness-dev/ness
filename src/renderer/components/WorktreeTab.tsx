@@ -62,7 +62,8 @@ export interface ProjectRowProps {
   /** Absent in unified mode, where projects don't collapse individually. */
   onTogglePinnedOpen?: () => void
   /** Project-level actions (graph, remove, new worktree). Desktop shows
-   *  them as hover icons, or in the right-click menu when `menuOnly`;
+   *  them as hover icons, in the right-click menu when `menuOnly`, or both
+   *  when `alsoInMenu`;
    *  touch lists them all in the action sheet. */
   actions?: WorktreeRowAction[]
 }
@@ -159,17 +160,27 @@ export const WorktreeTab = memo(function WorktreeTab({
     dividerAt === -1
       ? [...mappedEntries, openIn]
       : [...mappedEntries.slice(0, dividerAt), openIn, ...mappedEntries.slice(dividerAt)]
-  // Project-level menu actions follow the worktree's own; destructive ones
-  // go below a rule, like "Remove worktree" does.
-  const projectMenu = project?.actions?.filter((a) => a.menuOnly) ?? []
   const toEntry = (a: WorktreeRowAction): ContextMenuEntry => ({
     label: a.label,
     onClick: () => a.onSelect(),
-    danger: a.tone === 'danger'
+    danger: a.tone === 'danger',
+    hotkey: a.hotkey
   })
+  // "New worktree" leads the menu on every row, so right-clicking anywhere
+  // in a project starts one there. A project row takes it from its project
+  // actions (it's also the hover "+"); other rows from their own handler.
+  const lead: ContextMenuEntry[] = project
+    ? (project.actions ?? []).filter((a) => a.alsoInMenu).map(toEntry)
+    : !deleting && actions.onNewWorktree
+      ? [{ label: 'New worktree', onClick: actions.onNewWorktree, hotkey: 'newWorktree' }]
+      : []
+  // Project-level menu actions follow the worktree's own; destructive ones
+  // go below a rule, like "Remove worktree" does.
+  const projectMenu = project?.actions?.filter((a) => a.menuOnly) ?? []
   const projectSafe = projectMenu.filter((a) => a.tone !== 'danger').map(toEntry)
   const projectDanger = projectMenu.filter((a) => a.tone === 'danger').map(toEntry)
   const menuItems: ContextMenuEntry[] = [
+    ...(lead.length > 0 ? [...lead, { separator: true as const }] : []),
     ...worktreeMenu,
     ...projectSafe,
     ...(projectDanger.length > 0 ? [{ separator: true as const }, ...projectDanger] : [])
