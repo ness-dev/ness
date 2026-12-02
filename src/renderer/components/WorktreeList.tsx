@@ -176,6 +176,8 @@ export function WorktreeList({
   const density = settings.sidebarDensity
   const detailPrefs = settings.sidebarDetails[density]
   const tabsExpansion = settings.sidebarTabsExpansion
+  // Touch keeps full project rows for their tap targets.
+  const compactProjects = settings.sidebarProjectRows === 'compact' && !touch
   const metaHeld = useMetaHeld() && !touch
 
   const [continueTarget, setContinueTarget] = useState<{ path: string; oldBranch: string } | null>(
@@ -289,13 +291,16 @@ export function WorktreeList({
   // Under 'selected' a project's main also stays expanded while you're
   // anywhere in its project, or while the project is pinned open, so its
   // chats are one click away rather than hidden until you go back to main.
+  // Compact project rows drop that: main's chats are most of what a pinned
+  // project's header costs, so they list only while you're on main itself.
   const showTabsFor = (row: WorktreeRowModel): boolean =>
     !!onSelectTab &&
     !row.deleting &&
     // Project rows show their tabs even while the project is collapsed:
     // collapsing hides the worktrees, not main.
     (tabsExpansion === 'all' ||
-      (tabsExpansion === 'selected' && (row.path === activeWorktreeId || homeShowsTabs(model, row))))
+      (tabsExpansion === 'selected' &&
+        (row.path === activeWorktreeId || (!compactProjects && homeShowsTabs(model, row)))))
 
   const renderTabRows = (row: WorktreeRowModel): JSX.Element | null =>
     showTabsFor(row) && onSelectTab ? (
@@ -519,7 +524,9 @@ export function WorktreeList({
           key={section.scope}
           scope={section.scope}
           name={section.repoName}
-          className={i === 0 ? '' : prevExpandedFlat ? 'mt-3' : 'mt-1.5'}
+          className={
+            i === 0 ? '' : prevExpandedFlat ? (compactProjects ? 'mt-2' : 'mt-3') : compactProjects ? 'mt-0.5' : 'mt-1.5'
+          }
           panel={showBody && !section.unified && section.holdsActive}
           draggable={reorderable}
           lifted={lifted}
@@ -538,6 +545,7 @@ export function WorktreeList({
               <RowBlock active={home.path === activeWorktreeId} context={section.holdsActive}>
                 {renderTab(home, {
                   name: section.repoName,
+                  compact: compactProjects,
                   collapsed: section.collapsed,
                   count: section.count,
                   pinnedOpen: section.pinnedOpen,
@@ -551,6 +559,7 @@ export function WorktreeList({
               <RepoHeader
                 section={section}
                 variant={variant}
+                compact={compactProjects}
                 onToggle={() => onTogglePinnedOpen(section.scope)}
                 actions={projectActions(section.repoName, section.repoRoots)}
               />
@@ -570,6 +579,7 @@ export function WorktreeList({
                   >
                     {renderTab(h, {
                       name,
+                      compact: compactProjects,
                       actions: projectActions(name, [
                         { backendId: pathBackendId?.[h.path] ?? null, repoRoot: h.worktree.repoRoot }
                       ])
@@ -899,11 +909,13 @@ function Chevron({ collapsed }: { collapsed: boolean }): JSX.Element {
 function RepoHeader({
   section,
   variant,
+  compact,
   onToggle,
   actions
 }: {
   section: WorktreeRepoSectionModel
   variant: WorktreeListVariant
+  compact: boolean
   onToggle: () => void
   actions: WorktreeRowAction[]
 }): JSX.Element {
@@ -927,7 +939,7 @@ function RepoHeader({
         }
       }}
       className={`group mx-1.5 flex items-center gap-2.5 rounded-md px-2 cursor-pointer outline-none hover:bg-panel-raised focus-visible:bg-surface ${
-        touch ? 'min-h-14 py-2.5' : 'py-2'
+        touch ? 'min-h-14 py-2.5' : compact ? 'py-1.5' : 'py-2'
       }`}
       title={section.repoRoots.map((r) => r.repoRoot).join('\n')}
       onContextMenu={
@@ -939,8 +951,10 @@ function RepoHeader({
             }
       }
     >
-      <RepoIcon repoName={section.repoName} className="text-2xl" />
-      <span className="truncate text-base font-semibold text-fg-bright">{section.repoName}</span>
+      <RepoIcon repoName={section.repoName} className={compact ? 'text-base' : 'text-2xl'} />
+      <span className={`truncate font-semibold text-fg-bright ${compact ? 'text-sm' : 'text-base'}`}>
+        {section.repoName}
+      </span>
       {section.collapsed && <span className="text-xs text-faint shrink-0">{section.count}</span>}
       {/* No hover on touch, and a bare-repo header has no action sheet to
           fold these into — they were unreachable there before too. */}

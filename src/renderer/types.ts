@@ -49,7 +49,8 @@ import type {
   AgentReviewDelivery,
   ReviewAgentChoice,
   PreventSleepMode,
-  SidebarTabsExpansion
+  SidebarTabsExpansion,
+  SidebarProjectRows
 } from '../shared/state/settings'
 export type { AgentReviewDelivery, ReviewAgentChoice, PreventSleepMode }
 
@@ -476,6 +477,7 @@ export interface ElectronAPI {
   setMergeStrategy(strategy: MergeStrategy): Promise<boolean>
   setSidebarDensity(density: SidebarDensity): Promise<boolean>
   setSidebarTabsExpansion(mode: SidebarTabsExpansion): Promise<boolean>
+  setSidebarProjectRows(mode: SidebarProjectRows): Promise<boolean>
   setSidebarDetails(prefs: SidebarDetailPrefsByMode): Promise<boolean>
   setHiddenBottomIcons(hidden: HiddenBottomIcons): Promise<boolean>
   setBottomIconOrder(order: BottomIconKey[]): Promise<boolean>

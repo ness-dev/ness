@@ -51,6 +51,8 @@ interface WorktreeTabProps {
 
 export interface ProjectRowProps {
   name: string
+  /** One slim line, about the height of a worktree row. Desktop only. */
+  compact?: boolean
   collapsed?: boolean
   /** Worktree count, shown beside the name while collapsed. */
   count?: number
@@ -213,24 +215,25 @@ export const WorktreeTab = memo(function WorktreeTab({
     // Collapsed, the dot speaks for the whole project so an agent waiting on
     // you there isn't hidden; open, its worktrees show their own dots.
     const dotStatus = project.collapsedStatus ?? displayStatus
+    const compact = !touch && !!project.compact
     return (
       <div
         data-sidebar-row={row.path}
         onClick={() => onSelect(row.path)}
         onContextMenu={onContextMenu}
-        className={`group flex items-center gap-2.5 px-2 transition-colors cursor-pointer ${
+        className={`group flex items-center ${compact ? 'gap-2' : 'gap-2.5'} px-2 transition-colors cursor-pointer ${
           // Fixed height whether or not the pending-tool line shows, so the
           // title sits centred and rows don't jump when main asks for approval.
-          touch ? 'min-h-14 py-2.5' : 'min-h-14 py-2'
+          touch ? 'min-h-14 py-2.5' : compact ? 'py-1.5' : 'min-h-14 py-2'
         } ${isActive ? 'bg-surface text-fg-bright' : 'text-fg hover:bg-panel-raised'}`}
       >
         <span className="relative shrink-0 inline-flex">
-          <RepoIcon repoName={project.name} className="text-2xl" />
+          <RepoIcon repoName={project.name} className={compact ? 'text-base' : 'text-2xl'} />
           {/* A collapsed project's dot is the only sign of what's inside, so
               needs-approval also gets a diamond: red vs green alone is the
               hardest pair to tell apart. */}
           <span
-            className={`absolute -bottom-0.5 -right-0.5 w-2 h-2 ring-2 ring-panel ${STATUS_COLORS[dotStatus]} ${
+            className={`absolute -bottom-0.5 -right-0.5 ${compact ? 'w-1.5 h-1.5 ring-1' : 'w-2 h-2 ring-2'} ring-panel ${STATUS_COLORS[dotStatus]} ${
               project.collapsedStatus === 'needs-approval' ? 'rotate-45' : 'rounded-full'
             }`}
             title={project.collapsedStatus ? `Most urgent in ${project.name}: ${STATUS_LABELS[dotStatus]}` : STATUS_LABELS[dotStatus]}
@@ -249,7 +252,9 @@ export const WorktreeTab = memo(function WorktreeTab({
           ) : (
             <RowTooltip enabled={!touch} label={`${PROJECT_HOME_HINT} · ${worktree.branch}`}>
               <div className="flex items-center gap-1.5 min-w-0">
-                <span className="text-base font-semibold truncate text-fg-bright">{title}</span>
+                <span className={`font-semibold truncate text-fg-bright ${compact ? 'text-sm' : 'text-base'}`}>
+                  {title}
+                </span>
                 {project.collapsed && project.count !== undefined && project.count > 0 && (
                   <span className="shrink-0 text-xs text-faint">{project.count}</span>
                 )}

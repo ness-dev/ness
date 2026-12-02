@@ -327,6 +327,20 @@ describe('settingsReducer', () => {
     expect(comfy.sidebarDensity).toBe('comfy')
   })
 
+  it('sidebarProjectRowsChanged toggles between full and compact', () => {
+    expect(initialSettings.sidebarProjectRows).toBe('full')
+    const compact = settingsReducer(initialSettings, {
+      type: 'settings/sidebarProjectRowsChanged',
+      payload: 'compact'
+    })
+    expect(compact.sidebarProjectRows).toBe('compact')
+    const full = settingsReducer(compact, {
+      type: 'settings/sidebarProjectRowsChanged',
+      payload: 'full'
+    })
+    expect(full.sidebarProjectRows).toBe('full')
+  })
+
   it('sidebarTabsExpansionChanged sets which rows list their tabs', () => {
     expect(initialSettings.sidebarTabsExpansion).toBe('selected')
     const all = apply(initialSettings, {
