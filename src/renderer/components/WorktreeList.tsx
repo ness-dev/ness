@@ -30,13 +30,13 @@ import type {
   WorktreeListGroupModel,
   WorktreeRowModel
 } from '../worktree-list-model'
-import { homeHoldsActive, homeShowsTabs, mergeProjectOrder, planProjectDrop, repoLabelFor } from '../worktree-list-model'
+import { homeHoldsActive, mergeProjectOrder, planProjectDrop, repoLabelFor, rowShowsTabs } from '../worktree-list-model'
 import { WorktreeTab, type ProjectRowProps, type WorktreeListVariant } from './WorktreeTab'
-import type { WorktreeRowAction, WorktreeRowActionHandlers } from './worktree-row-actions'
+import { layoutRowMenu, type WorktreeRowAction, type WorktreeRowActionHandlers } from './worktree-row-actions'
 import { WorktreeTabRows } from './WorktreeTabRows'
 import { SnoozeCalendar } from './SnoozeCalendar'
 import { Tooltip } from './Tooltip'
-import { ContextMenu } from './ContextMenu'
+import { ContextMenu, type ContextMenuEntry } from './ContextMenu'
 import { RepoIcon } from './RepoIcon'
 import { useBackend } from '../backend'
 import { useSettings } from '../store'
@@ -288,19 +288,8 @@ export function WorktreeList({
     return actions
   }
 
-  // Under 'selected' a project's main also stays expanded while you're
-  // anywhere in its project, or while the project is pinned open, so its
-  // chats are one click away rather than hidden until you go back to main.
-  // Compact project rows drop that: main's chats are most of what a pinned
-  // project's header costs, so they list only while you're on main itself.
   const showTabsFor = (row: WorktreeRowModel): boolean =>
-    !!onSelectTab &&
-    !row.deleting &&
-    // Project rows show their tabs even while the project is collapsed:
-    // collapsing hides the worktrees, not main.
-    (tabsExpansion === 'all' ||
-      (tabsExpansion === 'selected' &&
-        (row.path === activeWorktreeId || (!compactProjects && homeShowsTabs(model, row)))))
+    !!onSelectTab && rowShowsTabs(model, row, { tabsExpansion, activeWorktreeId, compactProjects })
 
   const renderTabRows = (row: WorktreeRowModel): JSX.Element | null =>
     showTabsFor(row) && onSelectTab ? (
@@ -921,8 +910,12 @@ function RepoHeader({
 }): JSX.Element {
   const touch = variant === 'touch'
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)
-  // Actions that are also hover icons lead; the menu-only ones follow.
-  const menuActions = [...actions.filter((a) => a.alsoInMenu), ...actions.filter((a) => a.menuOnly)]
+  const menuItems = layoutRowMenu<ContextMenuEntry>(actions, [], (a) => ({
+    label: a.label,
+    onClick: () => a.onSelect(),
+    danger: a.tone === 'danger',
+    hotkey: a.hotkey
+  }))
   return (
     // A div, not a <button>, because it holds real buttons and those can't
     // nest — so it carries the button keyboard contract itself.
@@ -943,7 +936,7 @@ function RepoHeader({
       }`}
       title={section.repoRoots.map((r) => r.repoRoot).join('\n')}
       onContextMenu={
-        touch || menuActions.length === 0
+        touch || menuItems.length === 0
           ? undefined
           : (e) => {
               e.preventDefault()
@@ -986,12 +979,7 @@ function RepoHeader({
         <ContextMenu
           x={menu.x}
           y={menu.y}
-          items={menuActions.map((a) => ({
-            label: a.label,
-            onClick: () => a.onSelect(),
-            danger: a.tone === 'danger',
-            hotkey: a.hotkey
-          }))}
+          items={menuItems}
           onClose={() => setMenu(null)}
         />
       )}

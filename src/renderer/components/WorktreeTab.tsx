@@ -1,5 +1,5 @@
 import { memo, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactElement } from 'react'
-import { GitPullRequest, Loader2, TriangleAlert, Ghost, MoreHorizontal, Pin } from 'lucide-react'
+import { GitPullRequest, Loader2, TriangleAlert, Ghost, MoreHorizontal, Pin, Plus } from 'lucide-react'
 import type { PtyStatus, SidebarDetailPrefs } from '../types'
 import { Tooltip } from './Tooltip'
 import { RepoIcon, repoNameColor } from './RepoIcon'
@@ -19,6 +19,7 @@ import {
   buildRowActions,
   buildAliasActions,
   buildRowMenuEntries,
+  layoutRowMenu,
   type WorktreeRowAction,
   type WorktreeRowActionHandlers
 } from './worktree-row-actions'
@@ -171,22 +172,21 @@ export const WorktreeTab = memo(function WorktreeTab({
   // "New worktree" leads the menu on every row, so right-clicking anywhere
   // in a project starts one there. A project row takes it from its project
   // actions (it's also the hover "+"); other rows from their own handler.
-  const lead: ContextMenuEntry[] = project
-    ? (project.actions ?? []).filter((a) => a.alsoInMenu).map(toEntry)
+  const menuActions: WorktreeRowAction[] = project
+    ? (project.actions ?? [])
     : !deleting && actions.onNewWorktree
-      ? [{ label: 'New worktree', onClick: actions.onNewWorktree, hotkey: 'newWorktree' }]
+      ? [
+          {
+            key: 'new-worktree',
+            label: 'New worktree',
+            icon: Plus,
+            hotkey: 'newWorktree',
+            alsoInMenu: true,
+            onSelect: actions.onNewWorktree
+          }
+        ]
       : []
-  // Project-level menu actions follow the worktree's own; destructive ones
-  // go below a rule, like "Remove worktree" does.
-  const projectMenu = project?.actions?.filter((a) => a.menuOnly) ?? []
-  const projectSafe = projectMenu.filter((a) => a.tone !== 'danger').map(toEntry)
-  const projectDanger = projectMenu.filter((a) => a.tone === 'danger').map(toEntry)
-  const menuItems: ContextMenuEntry[] = [
-    ...(lead.length > 0 ? [...lead, { separator: true as const }] : []),
-    ...worktreeMenu,
-    ...projectSafe,
-    ...(projectDanger.length > 0 ? [{ separator: true as const }, ...projectDanger] : [])
-  ]
+  const menuItems = layoutRowMenu<ContextMenuEntry>(menuActions, worktreeMenu, toEntry)
 
   const onContextMenu = touch
     ? undefined
@@ -216,6 +216,9 @@ export const WorktreeTab = memo(function WorktreeTab({
     // you there isn't hidden; open, its worktrees show their own dots.
     const dotStatus = project.collapsedStatus ?? displayStatus
     const compact = !touch && !!project.compact
+    // Compact rows are one line, so the pending-tool line is left out and
+    // the status dot (red for needs-approval) carries that signal instead.
+    const showHomePendingTool = showPendingTool && !compact
     return (
       <div
         data-sidebar-row={row.path}
@@ -224,7 +227,8 @@ export const WorktreeTab = memo(function WorktreeTab({
         className={`group flex items-center ${compact ? 'gap-2' : 'gap-2.5'} px-2 transition-colors cursor-pointer ${
           // Fixed height whether or not the pending-tool line shows, so the
           // title sits centred and rows don't jump when main asks for approval.
-          touch ? 'min-h-14 py-2.5' : compact ? 'py-1.5' : 'min-h-14 py-2'
+          // Compact never shows that line and is pinned to one slim line.
+          touch ? 'min-h-14 py-2.5' : compact ? 'h-8' : 'min-h-14 py-2'
         } ${isActive ? 'bg-surface text-fg-bright' : 'text-fg hover:bg-panel-raised'}`}
       >
         <span className="relative shrink-0 inline-flex">
@@ -275,7 +279,7 @@ export const WorktreeTab = memo(function WorktreeTab({
               </div>
             </RowTooltip>
           )}
-          {showPendingTool && (
+          {showHomePendingTool && (
             <div className="text-xs text-danger truncate font-mono" title={formatPendingTool(pendingTool!)}>
               {formatPendingTool(pendingTool!)}
             </div>

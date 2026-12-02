@@ -647,6 +647,28 @@ export function homeShowsTabs(model: WorktreeListModel, row: WorktreeRowModel): 
   return model.sections.some((s) => !s.unified && s.pinnedOpen && s.homes.includes(row))
 }
 
+/** Whether a row lists its tabs as nested rows. Under 'selected' a
+ *  project's main also stays expanded while you're anywhere in its project,
+ *  or while it's pinned open (see `homeShowsTabs`), so its chats are one
+ *  click away. Compact project rows drop that: main's chats are most of
+ *  what a pinned project's header costs, so they list only while you're on
+ *  main itself. Project rows list tabs even while collapsed: collapsing
+ *  hides the worktrees, not main. */
+export function rowShowsTabs(
+  model: WorktreeListModel,
+  row: WorktreeRowModel,
+  opts: {
+    tabsExpansion: 'never' | 'selected' | 'all'
+    activeWorktreeId: string | null
+    compactProjects: boolean
+  }
+): boolean {
+  if (row.deleting) return false
+  if (opts.tabsExpansion === 'all') return true
+  if (opts.tabsExpansion !== 'selected') return false
+  return row.path === opts.activeWorktreeId || (!opts.compactProjects && homeShowsTabs(model, row))
+}
+
 /** The project accordion: the project holding the active worktree is open,
  *  others collapse to their row unless pinned open. Cheap and
  *  allocation-light: rows are never copied, so they keep their identity
