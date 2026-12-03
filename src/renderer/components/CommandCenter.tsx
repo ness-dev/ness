@@ -366,8 +366,12 @@ function SessionCard({
           </div>
         )}
         <div className="flex items-center gap-2 min-w-0 text-xs">
-          <span className={`w-2 h-2 rounded-full shrink-0 ${STATUS_COLORS[displayStatus]}`} />
-          <span className="text-muted">{STATUS_LABELS[displayStatus]}</span>
+          {displayStatus !== 'idle' && (
+            <>
+              <span className={`w-2 h-2 rounded-full shrink-0 ${STATUS_COLORS[displayStatus]}`} />
+              <span className="text-muted">{STATUS_LABELS[displayStatus]}</span>
+            </>
+          )}
           <div className="flex-1" />
           {prStatus && (
             <span className="shrink-0" title={prIconTitle(prStatus)}>
