@@ -93,6 +93,7 @@ describe('buildInboxModel', () => {
     expect(keysOf(m, 'pr')).toEqual([])
     expect(keysOf(m, 'prInfo')).toEqual(['pr:/w1'])
     expect(m.needsYou.some((i) => i.key === 'pr:/w1')).toBe(false)
+    expect(m.sections.find((s) => s.key === 'prInfo')?.collapsedByDefault).toBe(true)
   })
 
   it('shows no PR row for a worktree with no prSeen entry (older servers never seed)', () => {

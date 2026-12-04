@@ -39,7 +39,7 @@ export const INBOX_SECTIONS: ReadonlyArray<{
   { key: 'question', label: 'Asked you something', collapsedByDefault: false, needsYou: true },
   { key: 'done', label: 'Done, unread', collapsedByDefault: false, needsYou: true },
   { key: 'pr', label: 'PR needs you', collapsedByDefault: false, needsYou: true },
-  { key: 'prInfo', label: 'PR updates', collapsedByDefault: false, needsYou: false },
+  { key: 'prInfo', label: 'PR updates', collapsedByDefault: true, needsYou: false },
   { key: 'working', label: 'Working', collapsedByDefault: true, needsYou: false },
   { key: 'seen', label: 'Seen / idle', collapsedByDefault: true, needsYou: false }
 ]
