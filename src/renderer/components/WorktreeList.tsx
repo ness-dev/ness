@@ -20,7 +20,8 @@ import {
   type DragStartEvent
 } from '@dnd-kit/core'
 import { ChevronDown, ChevronRight, Plus, X, AlertCircle, Loader2, GitPullRequest, History, Waypoints } from 'lucide-react'
-import type { PendingWorktree } from '../types'
+import type { PendingWorktree, PtyStatus } from '../types'
+import { STATUS_COLORS, STATUS_LABELS } from '../worktree-row-style'
 import type { AssignedPR } from '../../shared/state/assigned-prs'
 import type { GroupKey } from '../../shared/worktree-sort'
 import type {
@@ -565,13 +566,19 @@ export function WorktreeList({
               label="Projects"
               count={section.homes.length}
               collapsed={section.homesCollapsed}
+              status={section.homesCollapsed ? section.homesStatus : undefined}
               touch={touch}
               onToggle={onToggleProjects}
             />
           )}
-          {section.unified && section.homes.length > 0 && !(onToggleProjects && section.homesCollapsed) && (
+          {section.unified && section.homes.length > 0 && (
             <div className={onToggleProjects ? '' : 'mb-2'}>
-              {section.homes.map((h) => {
+              {/* Folded, the main you're on stays put rather than vanishing
+                  from under you. */}
+              {(onToggleProjects && section.homesCollapsed
+                ? section.homes.filter((h) => h.path === activeWorktreeId)
+                : section.homes
+              ).map((h) => {
                 const name = repoLabelFor(h.worktree.repoRoot)
                 return (
                   <RowBlock
@@ -874,12 +881,17 @@ function GroupHeader({
   label,
   count,
   collapsed,
+  status,
   touch,
   onToggle
 }: {
   label: string
   count: number
   collapsed: boolean
+  /** The folded rows' most urgent status, so whatever is waiting on you
+   *  inside still shows. Same dot (diamond for needs-approval) as a
+   *  collapsed project row. */
+  status?: PtyStatus
   touch: boolean
   onToggle: () => void
 }): JSX.Element {
@@ -893,6 +905,14 @@ function GroupHeader({
     >
       <Chevron collapsed={collapsed} />
       <span>{label}</span>
+      {status && (
+        <span
+          className={`ml-1 w-1.5 h-1.5 shrink-0 ${STATUS_COLORS[status]} ${
+            status === 'needs-approval' ? 'rotate-45' : 'rounded-full'
+          }`}
+          title={`Most urgent in ${label}: ${STATUS_LABELS[status]}`}
+        />
+      )}
       <span className="ml-auto">{count}</span>
     </button>
   )

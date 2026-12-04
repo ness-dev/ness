@@ -149,6 +149,9 @@ export interface WorktreeRepoSectionModel {
   /** Unified mode only: the stacked project rows are folded under their
    *  "Projects" header. Always false for split sections. */
   homesCollapsed: boolean
+  /** Most urgent status across `homes` alone. Unified mode's folded
+   *  "Projects" header shows it so a main waiting on you isn't hidden. */
+  homesStatus: PtyStatus
   /** `groups` minus the homes and the tail, empty groups dropped. */
   workGroups: WorktreeListGroupModel[]
   tail: WorktreeTailModel | null
@@ -513,6 +516,7 @@ export function buildWorktreeListBase(
       groups,
       homes,
       homesCollapsed: bucket.repoRoot === UNIFIED_REPO_ROOT && projectsCollapsed,
+      homesStatus: worstOf(homes),
       workGroups,
       tail,
       pending: sectionPending,

@@ -1297,6 +1297,24 @@ describe('unified "Projects" fold', () => {
     expect(folded.orderedPaths).toEqual(open.orderedPaths)
   })
 
+  it("exposes the homes' worst status for the folded header", () => {
+    const folded = buildWorktreeListModel(
+      input({
+        repoRoots: ['/repos/alpha', '/repos/beta'],
+        worktrees: [
+          wt({ path: '/repos/alpha', repoRoot: '/repos/alpha', isMain: true, branch: 'main' }),
+          wt({ path: '/w/a', repoRoot: '/repos/alpha' }),
+          wt({ path: '/repos/beta', repoRoot: '/repos/beta', isMain: true, branch: 'main' })
+        ],
+        tabsByWorktree: { '/repos/beta': [tab('t-beta')], '/w/a': [tab('t-a')] },
+        statuses: { 't-beta': 'needs-approval', 't-a': 'processing' },
+        unifiedRepos: true,
+        projectsCollapsed: true
+      })
+    )
+    expect(folded.sections[0].homesStatus).toBe('needs-approval')
+  })
+
   it('never folds split sections', () => {
     const split = build(true, false)
     expect(split.sections.every((s) => !s.homesCollapsed)).toBe(true)
