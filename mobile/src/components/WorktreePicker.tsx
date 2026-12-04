@@ -68,7 +68,7 @@ import type { InboxItem, InboxModel } from '../../../src/renderer/inbox-model'
 let lastView: 'projects' | 'inbox' = 'projects'
 
 const STATUS: Record<DisplayStatus, { color: string; pulse: boolean }> = themed(() => ({
-  idle: { color: c.faint, pulse: false },
+  idle: { color: 'transparent', pulse: false },
   processing: { color: c.success, pulse: true },
   waiting: { color: c.warning, pulse: false },
   'needs-approval': { color: c.danger, pulse: true },
@@ -535,7 +535,7 @@ function RepoIcon({ name, status, diamond }: { name: string; status?: DisplaySta
   return (
     <View style={{ width: 24, height: 24, borderRadius: 3, backgroundColor: repoBg(name), alignItems: 'center', justifyContent: 'center' }}>
       <Text style={{ color: '#fff', fontWeight: '700', fontSize: 14 }}>{name[0]?.toUpperCase()}</Text>
-      {status && (
+      {status && status !== 'idle' && (
         <View style={{ position: 'absolute', right: -3, bottom: -3 }}>
           <Pulse active={STATUS[status].pulse}>
             <View
