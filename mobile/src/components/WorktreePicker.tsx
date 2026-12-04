@@ -231,8 +231,8 @@ export function WorktreePicker({
     closeWindow.current ??= setTimeout(() => (openScrollDone.current = true), 400)
   }
 
-  // The title takes you back to what opening the drawer shows (minus the
-  // jump to the active row): the list from the top.
+  // The title takes you back to the project list, focused on the active
+  // worktree with no tap folds or toggles (overviewState), from the top.
   const [titlePressed, setTitlePressed] = useState(false)
   const showOverview = () => {
     openScrollDone.current = true
@@ -289,7 +289,9 @@ export function WorktreePicker({
         <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
           {/* Pressable Text rather than a Pressable around it, so the node
               titleRef focuses on open is the one VoiceOver activates. The
-              label stays the visible word for Voice Control. */}
+              label stays the visible word for Voice Control. Role button
+              rather than header drops it from the Headings rotor; that's
+              the trade for making it activatable, so don't revert it. */}
           <Text
             ref={titleRef}
             style={[s.headTitle, s.headTitleHit, titlePressed && { opacity: 0.5 }]}
@@ -298,7 +300,7 @@ export function WorktreePicker({
             onPressOut={() => setTitlePressed(false)}
             accessibilityRole="button"
             accessibilityLabel={view === 'inbox' ? 'Inbox' : 'Worktrees'}
-            accessibilityHint="Shows all worktrees"
+            accessibilityHint="Back to all worktrees"
           >
             {view === 'inbox' ? 'INBOX' : 'WORKTREES'}
           </Text>

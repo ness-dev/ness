@@ -75,8 +75,9 @@ export interface PickerOverviewState {
   tabOverrides: Readonly<Record<string, boolean>>
 }
 
-/** What the picker shows when the drawer opens: the project list,
- *  focused on the active worktree, nothing folded or toggled by a tap.
+/** Where the title tap lands: the project list, focused on the active
+ *  worktree, nothing folded or toggled by a tap. Not the open state:
+ *  opening restores the last view, which can be the inbox.
  *  Pinned-open projects and the user's saved collapse state live in
  *  useCollapse, not here, so they survive the reset. */
 export function overviewState(activeWorktreeId: string | null): PickerOverviewState {

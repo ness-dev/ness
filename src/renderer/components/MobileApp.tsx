@@ -748,9 +748,12 @@ function WorktreePickerSheet({
           onClick={showOverview}
           className="h-11 -ml-2 px-2 rounded text-xs uppercase tracking-wider text-dim font-semibold active:bg-surface active:text-fg"
           aria-label={view === 'inbox' ? 'Inbox' : 'Worktrees'}
-          aria-description="Shows all worktrees"
+          aria-describedby="picker-title-hint"
         >
           {view === 'inbox' ? 'Inbox' : 'Worktrees'}
+          {/* aria-describedby, not aria-description: iOS Safari VoiceOver
+              ignores the latter. */}
+          <span id="picker-title-hint" className="sr-only">Back to all worktrees</span>
         </button>
         <div className="flex items-center gap-1">
           {/* Same affordance as the desktop header: a quiet inbox icon, a
