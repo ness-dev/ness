@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
-import { buildPinActions, buildRowActions, buildRowMenuEntries } from './worktree-row-actions'
+import { buildPinActions, buildRowActions, buildRowMenuEntries, layoutRowMenu, type WorktreeRowAction } from './worktree-row-actions'
 import type { WorktreeRowModel } from '../worktree-list-model'
 import type { Worktree } from '../types'
 
@@ -126,5 +126,40 @@ describe('buildRowMenuEntries (desktop right-click menu)', () => {
     const l = labels(buildRowMenuEntries(main, handlers, aliasHandlers))
     expect(l).toContain('Pin Worktree')
     expect(l).not.toContain('Snooze')
+  })
+})
+
+describe('layoutRowMenu', () => {
+  const act = (key: string, o: Partial<WorktreeRowAction> = {}): WorktreeRowAction => ({
+    key,
+    label: key,
+    icon: () => null,
+    onSelect: () => {},
+    ...o
+  })
+  const labels = (entries: ({ separator: true } | string)[]) =>
+    entries.map((e) => (typeof e === 'string' ? e : '---'))
+  const toLabel = (a: WorktreeRowAction) => a.label
+
+  const projectActions = [
+    act('graph', { menuOnly: true }),
+    act('remove', { menuOnly: true, tone: 'danger' }),
+    act('new', { alsoInMenu: true }),
+    act('hover-only')
+  ]
+
+  it('leads with hover+menu actions, then row entries and safe ones, then danger below a rule', () => {
+    expect(labels(layoutRowMenu<string>(projectActions, ['pin', { separator: true }, 'delete'], toLabel))).toEqual([
+      'new', '---', 'pin', '---', 'delete', 'graph', '---', 'remove'
+    ])
+  })
+
+  it('lays out a bare-repo header (no row entries) without doubled separators', () => {
+    expect(labels(layoutRowMenu<string>(projectActions, [], toLabel))).toEqual(['new', '---', 'graph', '---', 'remove'])
+  })
+
+  it('leaves out empty runs', () => {
+    expect(labels(layoutRowMenu<string>([act('new', { alsoInMenu: true })], [], toLabel))).toEqual(['new'])
+    expect(labels(layoutRowMenu<string>([], ['pin'], toLabel))).toEqual(['pin'])
   })
 })

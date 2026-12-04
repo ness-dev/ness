@@ -75,12 +75,23 @@ interface FindContextValue {
   /** Set of block ids that should render as if expanded regardless of
    *  local state. Grown as the user cycles through collapsed matches. */
   forceOpenIds: ReadonlySet<string>
+  /** Entries holding at least one hit for the active query. A folded
+   *  turn opens while any of its entries is in here, rather than only
+   *  once cycled to: cycling locates the current hit by its index among
+   *  the rendered <mark>s, so a fold hiding earlier hits would shift
+   *  every later one onto the wrong mark. */
+  hitEntryIds: ReadonlySet<string>
 }
+
+// Shared so an idle find (no hits) keeps the context value stable across
+// streaming deltas instead of minting a fresh empty Set per entries change.
+const NO_HIT_ENTRIES: ReadonlySet<string> = new Set()
 
 const FindContext = createContext<FindContextValue>({
   query: '',
   currentHitBlockId: undefined,
-  forceOpenIds: new Set()
+  forceOpenIds: new Set(),
+  hitEntryIds: new Set()
 })
 
 export function useFind(): FindContextValue {
@@ -141,7 +152,11 @@ export function getEntrySegments(entry: JsonClaudeChatEntry): FindSegment[] {
 
   // Top-level entry.text (user messages that aren't in blocks; some
   // system/error cards).
-  if (entry.text) out.push({ text: entry.text })
+  // User turns (typed and automated) render as markdown, so count what
+  // rehype will mark, not the raw source.
+  if (entry.text) {
+    out.push({ text: entry.kind === 'user' ? stripMarkdown(entry.text) : entry.text })
+  }
   if (entry.errorMessage) out.push({ text: entry.errorMessage })
 
   // Compact card body — static string, but the card is collapsible so
@@ -363,6 +378,11 @@ export function useFindController(
   const [forceOpenTick, setForceOpenTick] = useState(0)
 
   const hits = useMemo(() => computeHits(entries, query), [entries, query])
+  const hitEntryIds = useMemo<ReadonlySet<string>>(
+    () =>
+      hits.length === 0 ? NO_HIT_ENTRIES : new Set(hits.map((h) => h.entryId)),
+    [hits]
+  )
 
   // Clamp the index when the hit list shrinks (query change, entries change).
   useEffect(() => {
@@ -453,10 +473,11 @@ export function useFindController(
     return {
       query,
       currentHitBlockId: currentHit?.blockId,
-      forceOpenIds: forceOpenIdsRef.current
+      forceOpenIds: forceOpenIdsRef.current,
+      hitEntryIds
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query, currentHit?.blockId, forceOpenTick])
+  }, [query, currentHit?.blockId, forceOpenTick, hitEntryIds])
 
   return {
     isOpen,
@@ -681,9 +702,11 @@ export function stripMarkdown(md: string): string {
     .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
     // Bold / italic / strikethrough.
     .replace(/\*\*([^*]+)\*\*/g, '$1')
-    .replace(/__([^_]+)__/g, '$1')
+    // Underscores only count at word edges: GFM leaves intraword ones
+    // (snake_case) alone, so the corpus must too.
+    .replace(/(?<!\w)__([^_]+)__(?!\w)/g, '$1')
     .replace(/\*([^*]+)\*/g, '$1')
-    .replace(/_([^_]+)_/g, '$1')
+    .replace(/(?<!\w)_([^_]+)_(?!\w)/g, '$1')
     .replace(/~~([^~]+)~~/g, '$1')
     // Leading heading / blockquote / list markers on each line.
     .replace(/^#{1,6}\s+/gm, '')

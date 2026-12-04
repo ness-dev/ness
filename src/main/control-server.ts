@@ -18,10 +18,24 @@ import type {
   ReviewVerdict
 } from '../shared/state/reviews'
 import type { SubmitReviewResult } from './review-service'
+import type { NotifyMode } from '../shared/state/subscriptions'
+import type { Subscriber } from '../shared/subscribers'
+import type { FanOutResult, SubscribeResult, UnsubscribeResult } from './worktree-subscriptions'
 import type { CaptureResult } from './browser-manager-types'
+import type { TabEvalResult } from './browser-eval'
 import { wrapAutomatedMessage } from '../shared/state/json-claude'
 import { writeResultImage } from './json-claude-attachments'
 import { log } from './debug'
+import { isAbsolute, join } from 'path'
+import { statSync } from 'fs'
+import type { AddRepoResult } from '../shared/repo-pick'
+import { parseChatMention } from '../shared/chat-mention'
+import {
+  validateProjectName,
+  type CreateNewProjectOpts,
+  type CreateNewProjectResult,
+  type GitignorePreset
+} from './repo-create'
 
 export interface BrowserTabSummary {
   id: string
@@ -44,6 +58,11 @@ export interface BrowserQueries {
   ) => Promise<CaptureResult | null>
   getTabDom: (tabId: string) => Promise<string | null>
   getTabClickables: (tabId: string) => Promise<unknown | null>
+  evalTab: (
+    tabId: string,
+    code: string,
+    opts: { awaitPromise: boolean; timeoutMs?: number }
+  ) => Promise<TabEvalResult | null>
   navigateTab: (tabId: string, url: string) => void
   backTab: (tabId: string) => void
   forwardTab: (tabId: string) => void
@@ -115,12 +134,14 @@ export interface WorktreeStatusInfo {
 }
 
 export interface MessagingQueries {
-  /** Whether the experimental worktree-messaging setting is on. Re-read per
+  /** Whether the worktree-messaging setting is on. Re-read per
    * request so a toggle takes effect without restarting the bridge. */
   isEnabled: () => boolean
   /** Resolve a caller-supplied handle — absolute path, branch name, or
    * alias — to a known worktree path. */
   resolveTarget: (query: string) => { path: string } | { error: string }
+  /** Resolve an `@chat:<repo>/<branch>#<tab>` mention to one Chat tab. */
+  resolveChat: (query: string) => { path: string; tabId: string } | { error: string }
   /** Human label for a worktree: its alias when set, else its branch. Names
    * the sender in the delivered message. */
   describe: (worktreePath: string) => string
@@ -129,6 +150,30 @@ export interface MessagingQueries {
   send: (worktreePath: string, message: string) => ChatDeliveryResult
   /** Deliver into one named agent tab of a worktree. */
   sendToTab: (worktreePath: string, tabId: string, message: string) => TabDeliveryResult
+}
+
+/** Worktree subscriptions. Every subscriber identity is the caller's own
+ *  tab — an agent can't subscribe, or report progress, on another's behalf. */
+export interface SubscriptionQueries {
+  subscribe: (
+    caller: { worktreePath: string; tabId: string },
+    targetPath: string,
+    opts: { note?: string; mode?: NotifyMode }
+  ) => SubscribeResult
+  unsubscribe: (callerTabId: string, targetPath: string) => UnsubscribeResult
+  /** What the caller follows, and who follows the caller's worktree. */
+  list: (caller: { worktreePath: string; tabId: string }) => {
+    following: Subscriber[]
+    followers: Subscriber[]
+  }
+  reportProgress: (
+    caller: { worktreePath: string; tabId: string },
+    message: string,
+    urgent: boolean
+  ) => FanOutResult
+  /** Record that the caller's tab created `worktreePath`, which is what
+   *  makes it implicitly follow the new worktree. */
+  recordOrigin: (worktreePath: string, creator: { worktreePath: string; tabId: string }) => void
 }
 
 /** Review viewer comments + submissions for the caller's own worktree.
@@ -190,6 +235,12 @@ export interface BrowserPerms {
 
 export interface ControlServerDeps {
   getRepoRoots: () => string[]
+  /** Register an existing repo in the sidebar. Host wires this to the same
+   *  `addRepoAtPath` the `repo:addAtPath` IPC handler uses. */
+  addRepo: (path: string) => Promise<AddRepoResult>
+  /** Create a new git repo on disk and register it. Host wires this to the
+   *  same `createAndRegisterProject` the New Project screen uses. */
+  createProject: (opts: CreateNewProjectOpts) => Promise<CreateNewProjectResult>
   getWorktreeBase: () => 'remote' | 'local'
   /** Default prompt used when an MCP `create_worktree` call provides
    * `prNumber` but no explicit `initialPrompt`. Resolved per-request so
@@ -228,6 +279,9 @@ export interface ControlServerDeps {
   browser: BrowserQueries
   shell: ShellQueries
   messaging: MessagingQueries
+  subscriptions: SubscriptionQueries
+  /** Branch, PR, commits and uncommitted files of one worktree. */
+  getWorktreeDetail: (worktreePath: string) => Promise<Record<string, unknown>>
   reviews: ReviewQueries
   /** Chat tabs of a worktree, most recently active first — the only tabs
    *  reviews and tab messages can be delivered to. */
@@ -239,6 +293,8 @@ export interface ControlServerDeps {
   /** Whether agents may name their own tab. Re-read per request so the
    * toggle takes effect without restarting the bridge. */
   getAgentTabNamingEnabled: () => boolean
+  /** Whether agents may call request_review. Re-read per request. */
+  getAgentReviewsEnabled: () => boolean
   /** Rename one tab in the pane tree. Returns false when the rename was
    *  refused — for `source: 'agent'`, that means the user had already
    *  named the tab themselves. */
@@ -260,11 +316,17 @@ export interface ControlServerDeps {
   >
 }
 
+/** Same default the New Project screen starts on. */
+const GITIGNORE_PRESETS: readonly GitignorePreset[] = ['macos', 'node', 'python', 'none']
+
 const FULL_CONTROL_BROWSER_PATHS = new Set([
   '/browser/click',
   '/browser/type',
   '/browser/scroll',
-  '/browser/cursor'
+  '/browser/cursor',
+  // Arbitrary script with the tab's cookies and origin — at least as
+  // powerful as click/type, so View Only must not reach it.
+  '/browser/eval'
 ])
 
 let serverInfo: { port: number; token: string } | null = null
@@ -338,6 +400,84 @@ async function handleRequest(
     return sendJson(res, 200, { repoRoots: deps.getRepoRoots() })
   }
 
+  // add_repo / create_project are workspace-wide like create_worktree: a
+  // chat asked to "make me an app" has to be able to stand up the repo the
+  // rest of the work happens in. Paths must be absolute so nothing resolves
+  // against the main process's cwd.
+  if (req.method === 'POST' && path === '/repos') {
+    const body = await readJson(req)
+    const picked = typeof body.path === 'string' ? body.path.trim() : ''
+    if (!picked) return sendJson(res, 400, { error: 'path is required' })
+    if (!isAbsolute(picked)) {
+      return sendJson(res, 400, { error: 'path must be absolute' })
+    }
+    const before = new Set(deps.getRepoRoots())
+    const result = await deps.addRepo(picked)
+    if (result.kind === 'added') {
+      return sendJson(res, 200, {
+        repoRoot: result.repoRoot,
+        alreadyOpen: before.has(result.repoRoot)
+      })
+    }
+    if (result.kind === 'walked-up') {
+      return sendJson(res, 400, {
+        error:
+          `${result.picked} is not a repo root — it is inside the git repo at ` +
+          `${result.resolved}. Pass that root if it's the repo you meant.`,
+        resolved: result.resolved
+      })
+    }
+    if (result.kind === 'not-a-repo') {
+      return sendJson(res, 400, {
+        error: `${result.picked} is not a git repository. Use create_project to start a new one.`
+      })
+    }
+    return sendJson(res, 400, { error: 'repo was not added' })
+  }
+
+  if (req.method === 'POST' && path === '/projects') {
+    const body = await readJson(req)
+    const name = typeof body.name === 'string' ? body.name.trim() : ''
+    const nameError = validateProjectName(name)
+    if (nameError) return sendJson(res, 400, { error: nameError })
+    const parentDir = typeof body.parentDir === 'string' ? body.parentDir.trim() : ''
+    if (!parentDir) return sendJson(res, 400, { error: 'parentDir is required' })
+    if (!isAbsolute(parentDir)) {
+      return sendJson(res, 400, { error: 'parentDir must be absolute' })
+    }
+    // createNewProject would mkdir -p the whole chain; for an agent a missing
+    // parent is far more likely a typo than an intent.
+    let parentIsDir = false
+    try { parentIsDir = statSync(parentDir).isDirectory() } catch {}
+    if (!parentIsDir) {
+      return sendJson(res, 400, { error: `parentDir ${parentDir} does not exist or is not a directory` })
+    }
+    if (body.includeReadme !== undefined && typeof body.includeReadme !== 'boolean') {
+      return sendJson(res, 400, { error: 'includeReadme must be a boolean' })
+    }
+    const gitignorePreset = (
+      body.gitignorePreset === undefined ? 'macos' : body.gitignorePreset
+    ) as GitignorePreset
+    if (!GITIGNORE_PRESETS.includes(gitignorePreset)) {
+      return sendJson(res, 400, {
+        error: `gitignorePreset must be one of ${GITIGNORE_PRESETS.join(', ')}`
+      })
+    }
+    const result = await deps.createProject({
+      parentDir,
+      name,
+      includeReadme: body.includeReadme !== false,
+      gitignorePreset
+    })
+    if ('error' in result) {
+      if (result.code === 'exists') {
+        return sendJson(res, 409, { error: `${join(parentDir, name)} already exists` })
+      }
+      return sendJson(res, result.code === 'invalid' ? 400 : 500, { error: result.error })
+    }
+    return sendJson(res, 200, { repoRoot: result.path })
+  }
+
   // Worktree management tools are workspace-wide for every caller — a
   // feature-worktree session might spin off a new worktree for a related
   // idea, and listing siblings across repos is useful context. Runtime
@@ -403,14 +543,23 @@ async function handleRequest(
     // sentinel a worktree-to-worktree message does. Creation from the Ness
     // UI goes through IPC, not this route, and stays unwrapped — that one
     // really was typed by the human.
-    const kickoffSender = resolveScope(req, deps).scope
-    const initialPrompt = rawInitialPrompt
-      ? wrapAutomatedMessage('worktree-kickoff', rawInitialPrompt, {
-          from: kickoffSender
-            ? deps.messaging.describe(kickoffSender.worktreePath)
-            : undefined
-        })
-      : rawInitialPrompt
+    const { scope: kickoffSender, terminalId: kickoffTerminal } = resolveScope(req, deps)
+    // A Chat tab that creates a worktree follows it implicitly (see
+    // shared/subscribers.ts), so the new agent is told who's listening.
+    const creator =
+      kickoffSender &&
+      deps.messaging.isEnabled() &&
+      deps.listChatTabs(kickoffSender.worktreePath).some((t) => t.id === kickoffTerminal)
+        ? { worktreePath: kickoffSender.worktreePath, tabId: kickoffTerminal }
+        : null
+    const creatorName = kickoffSender ? deps.messaging.describe(kickoffSender.worktreePath) : undefined
+    const kickoffBody =
+      rawInitialPrompt && creator
+        ? `${rawInitialPrompt}\n\n${followedByCreatorNote(creatorName ?? 'the agent that created it')}`
+        : rawInitialPrompt
+    const initialPrompt = kickoffBody
+      ? wrapAutomatedMessage('worktree-kickoff', kickoffBody, { from: creatorName })
+      : kickoffBody
 
     const rawAgent = typeof body.agentKind === 'string' ? body.agentKind.trim().toLowerCase() : ''
     let agentKind: AgentKind | undefined
@@ -491,6 +640,7 @@ async function handleRequest(
       if (aliasInput !== undefined) {
         deps.setAlias(result.path, aliasInput)
       }
+      if (creator) deps.subscriptions.recordOrigin(result.path, creator)
       return sendJson(res, 200, { path: result.path, branch: result.branch })
     }
 
@@ -511,6 +661,7 @@ async function handleRequest(
     if (aliasInput !== undefined) {
       deps.setAlias(created.path, aliasInput)
     }
+    if (creator) deps.subscriptions.recordOrigin(created.path, creator)
     deps.broadcast('worktrees:externalCreate', {
       repoRoot,
       worktree: created,
@@ -670,7 +821,7 @@ async function handleRequest(
     if (perms.mode === 'view' && FULL_CONTROL_BROWSER_PATHS.has(path)) {
       return sendJson(res, 403, {
         error:
-          'browser tools are set to View Only in Ness settings — click/type/scroll/cursor are unavailable'
+          'browser tools are set to View Only in Ness settings — click/type/scroll/cursor/eval are unavailable'
       })
     }
     const callerWorktree = scope.worktreePath
@@ -764,6 +915,25 @@ async function handleRequest(
         snapshot: data,
         error: data != null ? undefined : 'clickables read failed'
       })
+    }
+    if (req.method === 'POST' && path === '/browser/eval') {
+      const code = typeof body.expression === 'string' ? body.expression : ''
+      if (!code.trim()) return sendJson(res, 400, { error: 'expression required' })
+      try {
+        const result = await deps.browser.evalTab(tabId, code, {
+          awaitPromise: body.awaitPromise !== false,
+          timeoutMs: typeof body.timeoutMs === 'number' ? body.timeoutMs : undefined
+        })
+        if (!result) {
+          return sendJson(res, 500, { error: 'eval failed: tab is no longer available' })
+        }
+        // A throw inside the page is the agent's answer, not a server fault.
+        return sendJson(res, 200, result)
+      } catch (err) {
+        return sendJson(res, 500, {
+          error: err instanceof Error ? err.message : String(err)
+        })
+      }
     }
     if (req.method === 'POST' && path === '/browser/navigate') {
       const nextUrl = String(body.url || '').trim()
@@ -1028,6 +1198,11 @@ async function handleRequest(
     }
 
     if (req.method === 'POST' && path === '/reviews/request') {
+      if (!deps.getAgentReviewsEnabled()) {
+        return sendJson(res, 403, {
+          error: 'agent reviews are disabled in Ness settings (Settings → Agent tools → Agent reviews)'
+        })
+      }
       const context = typeof body.context === 'string' ? body.context.trim() : ''
       if (!context) return sendJson(res, 400, { error: 'context required' })
       const result = deps.reviews.request(wt, terminalId, context)
@@ -1080,7 +1255,7 @@ async function handleRequest(
     if (!deps.messaging.isEnabled()) {
       return sendJson(res, 403, {
         error:
-          'worktree messaging is disabled in Ness settings (Settings → Experimental → Worktree messaging)'
+          'worktree messaging is disabled in Ness settings (Settings → Agent tools → Worktree messaging)'
       })
     }
     const { scope, terminalId } = resolveScope(req, deps)
@@ -1093,15 +1268,36 @@ async function handleRequest(
       })
     }
     const body = await readJson(req)
-    const target = typeof body.worktree === 'string' ? body.worktree.trim() : ''
-    const tab = typeof body.tab === 'string' ? body.tab.trim() : ''
+    let target = typeof body.worktree === 'string' ? body.worktree.trim() : ''
+    let tab = typeof body.tab === 'string' ? body.tab.trim() : ''
     const message = typeof body.message === 'string' ? body.message.trim() : ''
     if (!target && !tab) return sendJson(res, 400, { error: 'worktree or tab required' })
     if (!message) return sendJson(res, 400, { error: 'message required' })
 
+    // A composer chat mention names worktree and tab at once. Agents put it
+    // in whichever field seems closest, so accept it in either — and one
+    // in `tab` wins over whatever `worktree` says, since it is the more
+    // specific of the two.
+    const chatToken = [tab, target].find((v) => parseChatMention(v) !== null)
+    let targetPath = scope.worktreePath
+    if (chatToken) {
+      const resolved = deps.messaging.resolveChat(chatToken)
+      if ('error' in resolved) return sendJson(res, 404, { error: resolved.error })
+      // A plain `tab` id alongside a token in `worktree` is a second,
+      // explicit recipient. Delivering to either one would mean ignoring
+      // something the caller asked for.
+      if (tab && tab !== chatToken && tab !== resolved.tabId) {
+        return sendJson(res, 400, {
+          error: `\`tab\` "${tab}" disagrees with the chat mention "${chatToken}" — pass only one of them`
+        })
+      }
+      targetPath = resolved.path
+      tab = resolved.tabId
+      target = ''
+    }
+
     // A tab id names exactly one recipient, so with `tab` set the worktree
     // defaults to the caller's own and only messaging yourself is refused.
-    let targetPath = scope.worktreePath
     if (target) {
       const resolved = deps.messaging.resolveTarget(target)
       if ('error' in resolved) return sendJson(res, 404, { error: resolved.error })
@@ -1162,6 +1358,119 @@ async function handleRequest(
     })
   }
 
+  // get_worktree_status — read-only, workspace-wide like list_worktrees.
+  if (req.method === 'GET' && path === '/worktree-status') {
+    const query = url.searchParams.get('worktree')?.trim()
+    let worktreePath: string | undefined
+    if (query) {
+      const resolved = deps.messaging.resolveTarget(query)
+      if ('error' in resolved) return sendJson(res, 404, { error: resolved.error })
+      worktreePath = resolved.path
+    } else {
+      worktreePath = resolveScope(req, deps).scope?.worktreePath
+    }
+    if (!worktreePath) {
+      return sendJson(res, 400, { error: 'worktree required when caller is not scoped to a worktree' })
+    }
+    return sendJson(res, 200, await deps.getWorktreeDetail(worktreePath))
+  }
+
+  // Subscriptions + progress reports. Gated with send_message, since both
+  // put messages into another agent's chat.
+  if (path === '/subscriptions' || path === '/progress') {
+    if (!deps.messaging.isEnabled()) {
+      return sendJson(res, 403, {
+        error:
+          'worktree messaging is disabled in Ness settings (Settings → Agent tools → Worktree messaging)'
+      })
+    }
+    const { scope, terminalId } = resolveScope(req, deps)
+    if (!terminalId) {
+      return sendJson(res, 400, { error: 'X-Harness-Terminal-Id header required' })
+    }
+    if (!scope) {
+      return sendJson(res, 404, { error: 'caller terminal is not associated with a worktree' })
+    }
+    const caller = { worktreePath: scope.worktreePath, tabId: terminalId }
+
+    if (req.method === 'GET' && path === '/subscriptions') {
+      const { following, followers } = deps.subscriptions.list(caller)
+      const view = (s: Subscriber, side: 'target' | 'subscriber'): Record<string, unknown> => ({
+        worktree: deps.messaging.describe(side === 'target' ? s.targetPath : s.subscriberPath),
+        worktreePath: side === 'target' ? s.targetPath : s.subscriberPath,
+        ...(side === 'subscriber' ? { tab: s.subscriberTabId } : {}),
+        kind: s.kind,
+        ...(s.reason ? { reason: s.reason } : {}),
+        mode: s.mode,
+        ...(s.note ? { note: s.note } : {}),
+        since: s.since
+      })
+      return sendJson(res, 200, {
+        following: following.map((s) => view(s, 'target')),
+        followers: followers.map((s) => view(s, 'subscriber'))
+      })
+    }
+
+    const body = await readJson(req)
+
+    if (req.method === 'POST' && path === '/progress') {
+      const message = typeof body.message === 'string' ? body.message.trim() : ''
+      if (!message) return sendJson(res, 400, { error: 'message required' })
+      const result = deps.subscriptions.reportProgress(caller, message, body.urgent === true)
+      log(
+        'control',
+        `progress ${scope.worktreePath} -> delivered=${result.delivered.length} failed=${result.failed.length}`
+      )
+      return sendJson(res, 200, result)
+    }
+
+    const target = typeof body.worktree === 'string' ? body.worktree.trim() : ''
+    if (!target) return sendJson(res, 400, { error: 'worktree required' })
+    const resolved = deps.messaging.resolveTarget(target)
+    if ('error' in resolved) return sendJson(res, 404, { error: resolved.error })
+    if (resolved.path === scope.worktreePath) {
+      return sendJson(res, 400, { error: 'cannot subscribe to your own worktree' })
+    }
+
+    if (req.method === 'POST') {
+      // Updates have to land in the caller's chat, and only Chat tabs can
+      // receive them.
+      if (!deps.listChatTabs(scope.worktreePath).some((t) => t.id === terminalId)) {
+        return sendJson(res, 400, {
+          error: 'only a Chat tab can subscribe — terminal tabs cannot receive updates'
+        })
+      }
+      const rawMode = body.mode
+      if (rawMode !== undefined && rawMode !== 'interrupt' && rawMode !== 'silent') {
+        return sendJson(res, 400, { error: 'mode must be "interrupt" or "silent"' })
+      }
+      const note = typeof body.note === 'string' ? body.note : undefined
+      const result = deps.subscriptions.subscribe(caller, resolved.path, {
+        note,
+        mode: rawMode
+      })
+      return sendJson(res, 200, {
+        worktreePath: resolved.path,
+        worktree: deps.messaging.describe(resolved.path),
+        ...result
+      })
+    }
+
+    if (req.method === 'DELETE') {
+      const outcome = deps.subscriptions.unsubscribe(terminalId, resolved.path)
+      if (outcome === 'not-subscribed') {
+        return sendJson(res, 404, { error: `you are not subscribed to ${target}` })
+      }
+      if (outcome === 'implicit') {
+        return sendJson(res, 409, {
+          error:
+            'that subscription is implicit — Ness derives it because you created this worktree, and it lasts as long as the worktree does. To get its updates quietly instead, call subscribe_to_worktree with mode "silent".'
+        })
+      }
+      return sendJson(res, 200, { worktreePath: resolved.path, removed: true })
+    }
+  }
+
   // /scope — returns the caller's current scope. The MCP bridge calls this
   // once at startup so it can adapt tool descriptions (e.g. signalling
   // "create_worktree defaults to this repo" for feature callers) and filter
@@ -1176,12 +1485,23 @@ async function handleRequest(
       browser: deps.getBrowserPerms(),
       conversationFork: { enabled: deps.getConversationForkEnabled() },
       messaging: { enabled: deps.messaging.isEnabled() },
-      tabNaming: { enabled: deps.getAgentTabNamingEnabled() }
+      tabNaming: { enabled: deps.getAgentTabNamingEnabled() },
+      reviews: { enabled: deps.getAgentReviewsEnabled() }
     })
   }
 
   res.writeHead(404)
   res.end('not found')
+}
+
+/** Appended to the kickoff brief of a worktree a Chat tab created. */
+export function followedByCreatorNote(creatorName: string): string {
+  return (
+    `Ness: ${creatorName} created this worktree and follows it — it is told about this ` +
+    'branch\'s PR, CI and review status automatically. Call `report_progress` with a short update ' +
+    'at real milestones, when you are blocked or need a decision (pass `urgent: true`), and when ' +
+    'you finish.'
+  )
 }
 
 /** A comment as the review MCP tools return it: flat, with authors named

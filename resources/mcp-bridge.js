@@ -142,11 +142,15 @@ function callControl(method, path, body, timeoutMs) {
 const DOM_DEFAULT_MAX_BYTES = 100_000
 const DOM_HARD_MAX_BYTES = 2_000_000
 
-function truncateDom(html, maxBytes) {
+function capBytes(maxBytes) {
   const requested = Number(maxBytes)
-  const cap = Number.isFinite(requested) && requested > 0
+  return Number.isFinite(requested) && requested > 0
     ? Math.min(Math.round(requested), DOM_HARD_MAX_BYTES)
     : DOM_DEFAULT_MAX_BYTES
+}
+
+function truncateDom(html, maxBytes) {
+  const cap = capBytes(maxBytes)
   const total = Buffer.byteLength(html, 'utf-8')
   if (total <= cap) return html
   const head = Buffer.from(html, 'utf-8').subarray(0, cap).toString('utf-8')
@@ -157,6 +161,23 @@ function truncateDom(html, maxBytes) {
     ' of ' +
     total +
     ' bytes. Pass max_bytes to raise the cap, or use get_tab_clickables for a compact view. -->'
+  )
+}
+
+/** Same cap as truncateDom, for eval_tab's JSON — a whole-document query is
+ *  just as context-blowing as outerHTML. */
+function truncateText(text, maxBytes) {
+  const cap = capBytes(maxBytes)
+  const total = Buffer.byteLength(text, 'utf-8')
+  if (total <= cap) return text
+  const head = Buffer.from(text, 'utf-8').subarray(0, cap).toString('utf-8')
+  return (
+    head +
+    '\n[truncated by Ness: showing the first ' +
+    cap +
+    ' of ' +
+    total +
+    ' bytes. Narrow the expression, or pass max_bytes to raise the cap.]'
   )
 }
 
@@ -179,6 +200,8 @@ const FORK_DESCRIPTION_SENTENCE =
 // table cells, lists, and blockquotes untouched.
 const EMBED_DESCRIPTION_SENTENCE =
   ' Also returns the path the capture was saved to: embed that path as markdown (`![caption](path)`) in your reply and Ness renders the screenshot inline in the chat, which is the clearest way to show a UI change you just made. Append a `#w=` fragment to set its displayed width — `![login form](path#w=500)` for 500px, `#w=50%` to fill half the column, `#w=400x300` for both dimensions; with no fragment it renders at a default size. Prefer the fragment over a `|` size spec: a pipe breaks the embed when it lands inside a markdown table cell.'
+
+const GITIGNORE_PRESETS = ['macos', 'node', 'python', 'none']
 
 const TOOLS = [
   {
@@ -257,6 +280,52 @@ const TOOLS = [
     name: 'list_repos',
     description: 'List the repo roots currently open in Ness.',
     inputSchema: { type: 'object', properties: {} }
+  },
+  {
+    name: 'create_project',
+    description:
+      "Create a brand-new project: a fresh git repo at <parentDir>/<name> with an initial commit, added to the Ness sidebar. Use it when the user asks you to start something new (\"make me a personal finance app\"). Returns the new repoRoot. Next step: call create_worktree with that repoRoot and a branchName (plus an initialPrompt describing the work) to open an agent session in it — the initial commit is the base the worktree forks from. The repo has no remote, so there are no PRs until one is added. Fails if <parentDir>/<name> already exists; to bring in a repo that's already on disk, use add_repo instead.",
+    inputSchema: {
+      type: 'object',
+      properties: {
+        name: {
+          type: 'string',
+          description:
+            'Folder name for the new project, e.g. "personal-finance". A single path segment: no slashes, no "." or "..".'
+        },
+        parentDir: {
+          type: 'string',
+          description:
+            'Absolute path of an existing folder to create the project in. Ness has no default here — the sibling folder of a repo from list_repos is often a good choice, and if you have no good guess, ask the user where they keep their projects.'
+        },
+        includeReadme: {
+          type: 'boolean',
+          description: 'Write a README.md with the project name as its heading. Defaults to true.'
+        },
+        gitignorePreset: {
+          type: 'string',
+          enum: ['macos', 'node', 'python', 'none'],
+          description:
+            'Starter .gitignore: "macos" (.DS_Store and friends), "node" (node_modules, dist, .env), "python" (__pycache__, venv, dist), or "none" to skip the file. Defaults to "macos".'
+        }
+      },
+      required: ['name', 'parentDir']
+    }
+  },
+  {
+    name: 'add_repo',
+    description:
+      'Add an existing git repo on disk to the Ness sidebar. Returns its repoRoot (succeeds without change if it was already open). Next step: call create_worktree with that repoRoot to start work in it. The path must be the repo root itself — a subfolder of a repo, or a folder that is not a git repo, is rejected rather than registered. To start a new project from scratch, use create_project.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        path: {
+          type: 'string',
+          description: 'Absolute path of the git repo root.'
+        }
+      },
+      required: ['path']
+    }
   },
   {
     name: 'set_worktree_alias',
@@ -338,7 +407,7 @@ const TOOLS = [
   {
     name: 'send_message',
     description:
-      "Send a message to the agent working in another Ness worktree. It arrives as a turn in that agent's chat, labelled with your worktree as the sender, and wakes the tab if it was asleep. Use it to hand off work (\"the API change landed, you can rebase now\"), ask a question, or report that something you were asked to do is finished.\n\nThere is no separate reply channel. If you want an answer, say so in the message and ask them to send_message back to you — name your own worktree so they know where to reply. Then end your turn: you'll be woken when their message arrives, so there is no need to poll or wait.\n\nTo reach one specific Chat tab instead — including another tab in your OWN worktree — pass `tab` with an id from list_tabs; `worktree` can then be omitted. Terminal tabs cannot receive messages.\n\nDelivery is immediate or not at all — nothing is queued. If the target worktree has no agent chat tab the call fails and the message is lost, so report that to the user rather than assuming it landed. The recipient always sees which worktree you are (and, with `tab`, which tab); the sender name cannot be set by you.",
+      "Send a message to the agent working in another Ness worktree. It arrives as a turn in that agent's chat, labelled with your worktree as the sender, and wakes the tab if it was asleep. Use it to hand off work (\"the API change landed, you can rebase now\"), ask a question, or report that something you were asked to do is finished.\n\nThere is no separate reply channel. If you want an answer, say so in the message and ask them to send_message back to you — name your own worktree so they know where to reply. Then end your turn: you'll be woken when their message arrives, so there is no need to poll or wait.\n\nTo reach one specific Chat tab instead — including another tab in your OWN worktree — pass `tab` with an id from list_tabs; `worktree` can then be omitted. A `@chat:<repo>/<branch>#<tab>` token in the user's message is a specific chat they picked from the composer: pass it as `tab`, as-is, and leave `worktree` out. Terminal tabs cannot receive messages.\n\nDelivery is immediate or not at all — nothing is queued. If the target worktree has no agent chat tab the call fails and the message is lost, so report that to the user rather than assuming it landed. The recipient always sees which worktree you are (and, with `tab`, which tab); the sender name cannot be set by you.",
     inputSchema: {
       type: 'object',
       properties: {
@@ -350,7 +419,7 @@ const TOOLS = [
         tab: {
           type: 'string',
           description:
-            'Id of one Chat tab to deliver to, from list_tabs. Must be in `worktree` (or your own worktree when that is omitted), and must not be your own tab.'
+            'Id of one Chat tab to deliver to, from list_tabs, or a `@chat:<repo>/<branch>#<tab>` mention token from the user\'s message (it names the worktree too, so `worktree` is ignored). An id must be in `worktree` (or your own worktree when that is omitted). Must not be your own tab.'
         },
         message: {
           type: 'string',
@@ -372,6 +441,83 @@ const TOOLS = [
           type: 'string',
           description:
             'Worktree to list — a `<repo>/<branch>` handle, alias, or absolute path. Optional; defaults to your own.'
+        }
+      }
+    }
+  },
+  {
+    name: 'subscribe_to_worktree',
+    description:
+      "Follow another Ness worktree's progress from this Chat tab. Two things happen: (1) Ness tells you automatically when that worktree's pull request changes — opened, new commits pushed, CI passing or failing, approved or changes requested, merge conflicts, merged or closed; (2) the agent working there is told you are following and asked to send you progress reports with report_progress. Updates arrive as turns in this chat, so after subscribing end your turn rather than polling — you will be woken when something urgent happens.\n\n`mode` decides how routine updates reach you. 'interrupt' (default) delivers each one as its own turn, waking this tab. 'silent' holds them and hands them to you with your next turn — the user's next message or the next interrupt — so they don't derail what you're doing. Urgent updates (CI failing, changes requested, conflicts, the PR merging or closing, and progress reports the sender flags urgent) always interrupt.\n\nYou already follow, silently, every worktree you created with create_worktree; subscribe explicitly only to change that to 'interrupt' or to follow a worktree you did not create. Calling it again on the same worktree updates the note and mode. Changing only the mode is silent; passing a new note also re-briefs the agent there, which is how to recover one that seems to have lost track.",
+    inputSchema: {
+      type: 'object',
+      properties: {
+        worktree: {
+          type: 'string',
+          description:
+            'Worktree to follow — a `<repo>/<branch>` handle, alias, or absolute path (same forms as send_message).'
+        },
+        note: {
+          type: 'string',
+          description:
+            "Optional: what you are watching for, in a sentence. Passed to the agent there so its progress reports cover what you care about."
+        },
+        mode: {
+          type: 'string',
+          enum: ['interrupt', 'silent'],
+          description: "How routine updates reach you. Defaults to 'interrupt'."
+        }
+      },
+      required: ['worktree']
+    }
+  },
+  {
+    name: 'unsubscribe_from_worktree',
+    description:
+      "Stop following a worktree you subscribed to with subscribe_to_worktree. A worktree you created is followed implicitly for as long as it exists and can't be unsubscribed from; subscribe to it with mode 'silent' instead if its updates are too noisy.",
+    inputSchema: {
+      type: 'object',
+      properties: {
+        worktree: {
+          type: 'string',
+          description: 'Worktree to stop following — handle, alias, or absolute path.'
+        }
+      },
+      required: ['worktree']
+    }
+  },
+  {
+    name: 'list_subscriptions',
+    description:
+      "Show which worktrees this tab follows (`following`) and which tabs follow your worktree (`followers`). Each entry has `kind` — 'explicit' (someone called subscribe_to_worktree) or 'implicit' (derived by Ness, e.g. `reason: 'created-worktree'` for the tab that created a worktree, or `'own-worktree'` for your own worktree's PR updates when the user has those turned on) — and `mode` ('interrupt' or 'silent'). If you have followers, keep them posted with report_progress.",
+    inputSchema: { type: 'object', properties: {} }
+  },
+  {
+    name: 'report_progress',
+    description:
+      "Send a short progress report to every agent following this worktree — whoever created it, plus anyone who subscribed. You don't pick recipients; Ness delivers to all of them, and tells you if there are none.\n\nReport at real milestones (plan settled, a chunk of work committed, PR opened, tests passing), when you are blocked or need a decision, and when you finish. Keep it to a few sentences: what changed, what's next, anything they need to know. Don't report PR, CI or review changes on their own — Ness already sends those. Pass `urgent: true` only when a follower should act now (you're blocked, need a decision, or are done); otherwise the report reaches followers in whatever mode they chose.",
+    inputSchema: {
+      type: 'object',
+      properties: {
+        message: { type: 'string', description: 'The progress report.' },
+        urgent: {
+          type: 'boolean',
+          description: 'Interrupt every follower, even ones that chose silent updates. Default false.'
+        }
+      },
+      required: ['message']
+    }
+  },
+  {
+    name: 'get_worktree_status',
+    description:
+      "Git and pull request status of one worktree: branch, the PR (number, state, CI result and failing checks, review decision, conflicts), commits on the branch with which are unpushed, uncommitted files, and how many tabs follow it. Defaults to your own worktree. The PR fields are from Ness's last GitHub poll, so they can be a few minutes behind; the git fields are read fresh.",
+    inputSchema: {
+      type: 'object',
+      properties: {
+        worktree: {
+          type: 'string',
+          description: 'Worktree to inspect — handle, alias, or absolute path. Optional; defaults to your own.'
         }
       }
     }
@@ -547,6 +693,34 @@ const TOOLS = [
         }
       },
       required: ['tab_id']
+    }
+  },
+  {
+    name: 'eval_tab',
+    description:
+      "Run JavaScript in a browser tab in this worktree and return the result as JSON. Use it to measure layout and read computed state the other tools can't — getBoundingClientRect(), scrollWidth vs clientWidth, getComputedStyle(), app state on window — or as an escape hatch for actions they can't do (window.scrollTo). Accepts a bare expression (`document.documentElement.scrollWidth`) or a statement block — a block needs `return` to give a value back; top-level `await` works in both. DOM nodes come back as short descriptors like `<div#id.cls>`, cycles as \"[Circular]\", and a thrown error is returned as the tool error with its stack. Runs with the page's origin, cookies and sessions, and can't be interrupted: a runaway synchronous loop wedges the tab until reload_tab. Prefer get_tab_clickables + click_tab for clicking. Result truncated to 100KB by default.",
+    inputSchema: {
+      type: 'object',
+      properties: {
+        tab_id: { type: 'string', description: 'Browser tab id from list_browser_tabs.' },
+        expression: {
+          type: 'string',
+          description: 'JS expression, or a statement block that returns a value.'
+        },
+        await_promise: {
+          type: 'boolean',
+          description: 'Wait for a promise the code returns to settle and return its value. Default true. Code that itself uses `await` is always awaited.'
+        },
+        timeout_ms: {
+          type: 'number',
+          description: 'Give up after this many ms. Default 5000, max 60000.'
+        },
+        max_bytes: {
+          type: 'number',
+          description: 'Truncate the JSON result to this many bytes. Default 100000, max 2000000.'
+        }
+      },
+      required: ['tab_id', 'expression']
     }
   },
   {
@@ -812,18 +986,26 @@ const VIEW_BROWSER_TOOLS = new Set([
   'reload_tab',
   'set_tab_viewport'
 ])
+const MESSAGING_TOOLS = new Set([
+  'send_message',
+  'subscribe_to_worktree',
+  'unsubscribe_from_worktree',
+  'list_subscriptions',
+  'report_progress'
+])
 const FULL_CONTROL_BROWSER_TOOLS = new Set([
   'click_tab',
   'type_tab',
   'scroll_tab',
-  'show_cursor'
+  'show_cursor',
+  'eval_tab'
 ])
 
 // One /scope fetch backs every capability gate below. Defaults on failure are
-// permissive for browser tools (pre-existing behaviour) but the fork and
-// messaging gates default off — both are opt-in, and a server that doesn't
-// report them would reject the call anyway, so advertising them would only
-// waste a turn.
+// permissive for browser tools (pre-existing behaviour) but the fork,
+// messaging and review gates default off — a server that doesn't report
+// them is too old to honour the call, so advertising them would only waste
+// a turn.
 let cachedScope = null
 async function getScopeInfo() {
   if (cachedScope) return cachedScope
@@ -843,7 +1025,8 @@ async function getToolPerms() {
     // Defaults on when /scope can't say, matching the setting's own
     // default — and matching the browser gates' permissive-on-failure
     // posture rather than hiding a feature the user has enabled.
-    tabNaming: s.tabNaming || { enabled: true }
+    tabNaming: s.tabNaming || { enabled: true },
+    reviews: s.reviews || { enabled: false }
   }
 }
 
@@ -863,8 +1046,9 @@ async function getRendersMarkdown() {
 
 function filterToolsByPerms(tools, perms) {
   return tools.filter((t) => {
-    if (t.name === 'send_message') return perms.messaging.enabled
+    if (MESSAGING_TOOLS.has(t.name)) return perms.messaging.enabled
     if (t.name === 'set_tab_name') return perms.tabNaming.enabled !== false
+    if (t.name === 'request_review') return perms.reviews.enabled === true
     const isView = VIEW_BROWSER_TOOLS.has(t.name)
     const isFull = FULL_CONTROL_BROWSER_TOOLS.has(t.name)
     if (!isView && !isFull) return true
@@ -953,6 +1137,34 @@ async function handleToolCall(name, args) {
     const r = await callControl('GET', '/repos')
     return JSON.stringify(r, null, 2)
   }
+  if (name === 'create_project') {
+    const projectName = args && typeof args.name === 'string' ? args.name.trim() : ''
+    const parentDir = args && typeof args.parentDir === 'string' ? args.parentDir.trim() : ''
+    if (!projectName) throw new Error('name is required')
+    if (!parentDir) throw new Error('parentDir is required')
+    if (args.gitignorePreset !== undefined && !GITIGNORE_PRESETS.includes(args.gitignorePreset)) {
+      throw new Error('gitignorePreset must be one of ' + GITIGNORE_PRESETS.join(', '))
+    }
+    const r = await callControl('POST', '/projects', {
+      name: projectName,
+      parentDir,
+      includeReadme: args.includeReadme,
+      gitignorePreset: args.gitignorePreset
+    })
+    return (
+      'Created project ' + r.repoRoot + ' with an initial commit and added it to Ness. ' +
+      'Next: call create_worktree with repoRoot "' + r.repoRoot + '" and a branchName to start work in it.'
+    )
+  }
+  if (name === 'add_repo') {
+    const repoPath = args && typeof args.path === 'string' ? args.path.trim() : ''
+    if (!repoPath) throw new Error('path is required')
+    const r = await callControl('POST', '/repos', { path: repoPath })
+    return (
+      (r.alreadyOpen ? r.repoRoot + ' was already open in Ness. ' : 'Added ' + r.repoRoot + ' to Ness. ') +
+      'Next: call create_worktree with repoRoot "' + r.repoRoot + '" to start work in it.'
+    )
+  }
   if (name === 'set_worktree_alias') {
     if (!args || typeof args.alias !== 'string') {
       throw new Error('alias is required')
@@ -1038,6 +1250,64 @@ async function handleToolCall(name, args) {
       '"' +
       (r.woke ? ' (woke its sleeping chat tab)' : '')
     )
+  }
+  if (name === 'subscribe_to_worktree') {
+    const worktree = args && typeof args.worktree === 'string' ? args.worktree.trim() : ''
+    if (!worktree) throw new Error('worktree is required')
+    if (args.mode !== undefined && args.mode !== 'interrupt' && args.mode !== 'silent') {
+      throw new Error('mode must be "interrupt" or "silent"')
+    }
+    const r = await callControl('POST', '/subscriptions', {
+      worktree,
+      note: typeof args.note === 'string' ? args.note : undefined,
+      mode: args.mode
+    })
+    const verb = r.created ? 'Subscribed to' : 'Updated your subscription to'
+    const told = r.targetNotified
+      ? 'The agent there has been asked to send you progress reports.'
+      : r.targetNotifyError === 'no-chat-tab'
+        ? 'It has no Chat tab, so no agent there was told — you will still get its PR updates.'
+        : 'Its Chat tab could not be woken, so the agent there was not told — you will still get its PR updates. Subscribe again later to re-brief it.'
+    return (
+      verb + ' ' + r.worktree + ' (' + r.mode + '). ' + told +
+      ' End your turn; updates arrive as messages in this chat.'
+    )
+  }
+  if (name === 'unsubscribe_from_worktree') {
+    const worktree = args && typeof args.worktree === 'string' ? args.worktree.trim() : ''
+    if (!worktree) throw new Error('worktree is required')
+    const r = await callControl('DELETE', '/subscriptions', { worktree })
+    return 'Unsubscribed from ' + r.worktreePath + '.'
+  }
+  if (name === 'list_subscriptions') {
+    const r = await callControl('GET', '/subscriptions')
+    return JSON.stringify(r, null, 2)
+  }
+  if (name === 'report_progress') {
+    if (!args || typeof args.message !== 'string' || !args.message.trim()) {
+      throw new Error('message is required')
+    }
+    const r = await callControl('POST', '/progress', {
+      message: args.message,
+      urgent: args.urgent === true
+    })
+    const total = r.delivered.length + r.failed.length
+    if (total === 0) {
+      return 'Nobody is following this worktree, so the report went nowhere. No need to keep reporting unless someone subscribes.'
+    }
+    const held = r.delivered.filter((d) => d.delivery === 'held').length
+    const parts = ['Reported to ' + r.delivered.length + ' of ' + total + ' follower(s)']
+    if (held > 0) parts.push(held + ' held for their next turn')
+    if (r.failed.length > 0) parts.push(r.failed.length + ' could not be reached')
+    return parts.join('; ') + '.'
+  }
+  if (name === 'get_worktree_status') {
+    const q =
+      args && typeof args.worktree === 'string' && args.worktree.trim()
+        ? '?worktree=' + encodeURIComponent(args.worktree.trim())
+        : ''
+    const r = await callControl('GET', '/worktree-status' + q)
+    return JSON.stringify(r, null, 2)
   }
   if (name === 'list_tabs') {
     const q =
@@ -1185,6 +1455,27 @@ async function handleToolCall(name, args) {
     )
     if (r == null || r.html == null) throw new Error(r && r.error ? r.error : 'dom read failed')
     return truncateDom(r.html, args.max_bytes)
+  }
+  if (name === 'eval_tab') {
+    if (!args || !args.tab_id) throw new Error('tab_id is required')
+    if (typeof args.expression !== 'string' || !args.expression.trim()) {
+      throw new Error('expression is required')
+    }
+    // Outlast the page-side timeout (max 60s) so its clearer error wins.
+    const r = await callControl(
+      'POST',
+      '/browser/eval',
+      {
+        tabId: args.tab_id,
+        expression: args.expression,
+        awaitPromise: args.await_promise !== false,
+        timeoutMs: args.timeout_ms
+      },
+      Math.max(CALL_TIMEOUT_MS, 70_000)
+    )
+    if (r == null) throw new Error('eval failed')
+    if (r.ok !== true) throw new Error(r.error || 'eval failed')
+    return truncateText(r.value, args.max_bytes)
   }
   if (name === 'get_tab_url') {
     if (!args || !args.tab_id) throw new Error('tab_id is required')

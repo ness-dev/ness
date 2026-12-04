@@ -74,7 +74,11 @@ export interface PRStatus {
 export interface PRsState {
   /** PR status per worktree path. null = "we looked and there's no PR yet". */
   byPath: Record<string, PRStatus | null>
-  /** Locally-merged flag per worktree path. Replaced wholesale on poll. */
+  /** Locally-merged flag per worktree path. Replaced wholesale on poll.
+   * Only ever true for worktrees merged by the since-removed "Merge Locally"
+   * action: nothing records new entries, so the persisted branch → SHA map
+   * behind it only shrinks (pruned once a branch moves or its worktree is
+   * removed). Kept so those worktrees don't jump back to Active. */
   mergedByPath: Record<string, boolean>
   /** True while a full refresh is in flight. */
   loading: boolean
@@ -100,8 +104,8 @@ export function isPRMerged(pr: PRStatus | null | undefined): boolean {
 }
 
 /** Canonical "is this worktree merged?" check. A worktree counts as merged
- * if the locally-merged poller flagged it (branch SHA matches a recorded
- * merge SHA — works without a GitHub token), or its PR is in a terminal
+ * if the locally-merged poller flagged it (branch SHA still matches a SHA
+ * recorded by the old "Merge Locally" action), or its PR is in a terminal
  * state. Used by the activity deriver, the cleanup view, and boot-time
  * pane init (sleep-on-boot for merged worktrees). */
 export function isWorktreeMerged(prs: PRsState, worktreePath: string): boolean {

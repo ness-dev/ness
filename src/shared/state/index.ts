@@ -108,6 +108,7 @@ import {
   type AnnouncementsEvent,
   type AnnouncementsState
 } from './announcements'
+import { initialLoch, lochReducer, type LochEvent, type LochState } from './loch'
 import {
   initialScratchpad,
   scratchpadReducer,
@@ -145,6 +146,30 @@ import {
   type ReviewsEvent,
   type ReviewsState
 } from './reviews'
+import {
+  initialSubscriptions,
+  subscriptionsReducer,
+  type SubscriptionsEvent,
+  type SubscriptionsState
+} from './subscriptions'
+import {
+  initialOrigins,
+  originsReducer,
+  type OriginsEvent,
+  type OriginsState
+} from './origins'
+import {
+  initialNotifications,
+  notificationsReducer,
+  type NotificationsEvent,
+  type NotificationsState
+} from './notifications'
+import {
+  initialInbox,
+  inboxReducer,
+  type InboxEvent,
+  type InboxState
+} from './inbox'
 
 export type { SettingsState, SettingsEvent }
 export type { UpdaterState, UpdaterEvent, UpdaterStatus } from './updater'
@@ -154,7 +179,7 @@ export type {
   RepoConfig
 } from './repo-configs'
 export type { PRsState, PRsEvent, PRStatus, CheckStatus, PRReview } from './prs'
-export type { OnboardingState, OnboardingEvent, QuestStep } from './onboarding'
+export type { OnboardingState, OnboardingEvent, TourStep, TourState } from './onboarding'
 export type { HooksState, HooksEvent, HooksConsent } from './hooks'
 export type {
   WorktreesState,
@@ -233,6 +258,7 @@ export type {
   Announcement
 } from './announcements'
 export type { ScratchpadState, ScratchpadEvent } from './scratchpad'
+export type { LochState, LochEvent } from './loch'
 export type {
   SshBootstrapState,
   SshBootstrapEvent,
@@ -255,6 +281,14 @@ export type {
   ReviewAnchorUpdate,
   WorktreeReview
 } from './reviews'
+export type {
+  SubscriptionsState,
+  SubscriptionsEvent,
+  WorktreeSubscription
+} from './subscriptions'
+export type { OriginsState, OriginsEvent, WorktreeOrigin } from './origins'
+export type { NotificationsState, NotificationsEvent, PendingNotice } from './notifications'
+export type { InboxState, InboxEvent, InboxTurn, InboxTurnKind } from './inbox'
 export type {
   PermissionsState,
   PermissionsEvent,
@@ -280,12 +314,17 @@ export interface AppState {
   pinned: PinnedState
   announcements: AnnouncementsState
   scratchpad: ScratchpadState
+  loch: LochState
   sshBootstrap: SshBootstrapState
   assignedPRs: AssignedPRsState
   configHealth: ConfigHealthState
   aliases: AliasesState
   permissions: PermissionsState
   reviews: ReviewsState
+  subscriptions: SubscriptionsState
+  origins: OriginsState
+  notifications: NotificationsState
+  inbox: InboxState
 }
 
 export type StateEvent =
@@ -306,11 +345,16 @@ export type StateEvent =
   | PinnedEvent
   | AnnouncementsEvent
   | ScratchpadEvent
+  | LochEvent
   | SshBootstrapEvent
   | AssignedPRsEvent
   | AliasesEvent
   | PermissionsEvent
   | ReviewsEvent
+  | SubscriptionsEvent
+  | OriginsEvent
+  | NotificationsEvent
+  | InboxEvent
 
 export const initialState: AppState = {
   settings: initialSettings,
@@ -330,12 +374,17 @@ export const initialState: AppState = {
   pinned: initialPinned,
   announcements: initialAnnouncements,
   scratchpad: initialScratchpad,
+  loch: initialLoch,
   sshBootstrap: initialSshBootstrap,
   assignedPRs: initialAssignedPRs,
   configHealth: initialConfigHealth,
   aliases: initialAliases,
   permissions: initialPermissions,
-  reviews: initialReviews
+  reviews: initialReviews,
+  subscriptions: initialSubscriptions,
+  origins: initialOrigins,
+  notifications: initialNotifications,
+  inbox: initialInbox
 }
 
 export function rootReducer(state: AppState, event: StateEvent): AppState {
@@ -429,6 +478,9 @@ export function rootReducer(state: AppState, event: StateEvent): AppState {
       scratchpad: scratchpadReducer(state.scratchpad, event as ScratchpadEvent)
     }
   }
+  if (event.type.startsWith('loch/')) {
+    return { ...state, loch: lochReducer(state.loch, event as LochEvent) }
+  }
   if (event.type.startsWith('sshBootstrap/')) {
     return {
       ...state,
@@ -458,6 +510,27 @@ export function rootReducer(state: AppState, event: StateEvent): AppState {
       ...state,
       reviews: reviewsReducer(state.reviews, event as ReviewsEvent)
     }
+  }
+  if (event.type.startsWith('subscriptions/')) {
+    return {
+      ...state,
+      subscriptions: subscriptionsReducer(state.subscriptions, event as SubscriptionsEvent)
+    }
+  }
+  if (event.type.startsWith('origins/')) {
+    return {
+      ...state,
+      origins: originsReducer(state.origins, event as OriginsEvent)
+    }
+  }
+  if (event.type.startsWith('notifications/')) {
+    return {
+      ...state,
+      notifications: notificationsReducer(state.notifications, event as NotificationsEvent)
+    }
+  }
+  if (event.type.startsWith('inbox/')) {
+    return { ...state, inbox: inboxReducer(state.inbox, event as InboxEvent) }
   }
   // configHealth has no events — it's seeded at construction only (see
   // config-health.ts), so there's no reducer branch. The field flows through
@@ -510,12 +583,17 @@ export function mergeWireSnapshot(state: WireSnapshotState): AppState {
     pinned: { ...initialState.pinned, ...state.pinned },
     announcements: { ...initialState.announcements, ...state.announcements },
     scratchpad: { ...initialState.scratchpad, ...state.scratchpad },
+    loch: { ...initialState.loch, ...state.loch },
     sshBootstrap: { ...initialState.sshBootstrap, ...state.sshBootstrap },
     assignedPRs: { ...initialState.assignedPRs, ...state.assignedPRs },
     configHealth: { ...initialState.configHealth, ...state.configHealth },
     aliases: { ...initialState.aliases, ...state.aliases },
     permissions: { ...initialState.permissions, ...state.permissions },
-    reviews: { ...initialState.reviews, ...state.reviews }
+    reviews: { ...initialState.reviews, ...state.reviews },
+    subscriptions: { ...initialState.subscriptions, ...state.subscriptions },
+    origins: { ...initialState.origins, ...state.origins },
+    notifications: { ...initialState.notifications, ...state.notifications },
+    inbox: { ...initialState.inbox, ...state.inbox }
   }
 }
 

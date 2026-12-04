@@ -3,6 +3,7 @@ import { RotateCw, Moon, AlarmClock, Trash2, Tag, X, Pin, PinOff } from 'lucide-
 import { isPRMerged } from '../../shared/state/prs'
 import { formatWakeAt } from '../../shared/state/snooze'
 import type { WorktreeRowModel } from '../worktree-list-model'
+import type { Action } from '../hotkeys'
 
 /** One thing the user can do to a worktree row. Desktop renders these as
  *  hover-revealed icon buttons; touch renders the same list as an action
@@ -16,6 +17,13 @@ export interface WorktreeRowAction {
   /** Extra text appended to the desktop tooltip only — usually a modifier
    *  hint that means nothing on touch. */
   tooltipExtra?: string
+  /** Hotkey whose binding the desktop tooltip should show. */
+  hotkey?: Action
+  /** Desktop: right-click menu only, never a hover icon. Touch still lists
+   *  it in the action sheet, which is touch's stand-in for right-click. */
+  menuOnly?: boolean
+  /** Desktop: a hover icon that's also listed in the right-click menu. */
+  alsoInMenu?: boolean
   /** The event is only supplied by surfaces that have one to give — the
    *  desktop icon buttons pass it so snooze can branch on altKey. Sheet and
    *  context-menu callers invoke bare. */
@@ -31,6 +39,8 @@ export interface WorktreeRowActionHandlers {
   onPrune?: () => void
   onDelete?: () => void
   onTogglePin?: () => void
+  /** Start a worktree in this row's repo. Right-click menu only. */
+  onNewWorktree?: () => void
 }
 
 export interface WorktreeAliasActionHandlers {
@@ -213,4 +223,29 @@ export function buildRowMenuEntries(
   if (primary.length === 0) return destructive
   if (destructive.length === 0) return primary
   return [...primary, { separator: true }, ...destructive]
+}
+
+/** The desktop right-click menu for any sidebar row, so a project row, a
+ *  bare-repo header and a worktree row all read the same way: actions that
+ *  are also hover icons lead (New worktree), then the row's own entries and
+ *  the safe menu-only actions, then the destructive ones below a rule.
+ *  Generic over the entry type so callers can splice in their own items
+ *  (WorktreeTab's "Open in" submenu) before mapping. Empty runs are skipped,
+ *  so no separator is ever doubled or left dangling. */
+export function layoutRowMenu<E>(
+  actions: readonly WorktreeRowAction[],
+  rowEntries: readonly (E | WorktreeMenuSeparator)[],
+  toEntry: (action: WorktreeRowAction) => E
+): (E | WorktreeMenuSeparator)[] {
+  const lead = actions.filter((a) => a.alsoInMenu).map(toEntry)
+  const menuOnly = actions.filter((a) => a.menuOnly)
+  const middle = [...rowEntries, ...menuOnly.filter((a) => a.tone !== 'danger').map(toEntry)]
+  const danger = menuOnly.filter((a) => a.tone === 'danger').map(toEntry)
+  const out: (E | WorktreeMenuSeparator)[] = []
+  for (const run of [lead, middle, danger]) {
+    if (run.length === 0) continue
+    if (out.length > 0) out.push({ separator: true })
+    out.push(...run)
+  }
+  return out
 }

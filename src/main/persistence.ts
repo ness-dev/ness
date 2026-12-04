@@ -8,7 +8,7 @@ import {
   copyFileSync,
   renameSync
 } from 'fs'
-import { join } from 'path'
+import { dirname, join } from 'path'
 import { userDataDir } from './paths'
 import type { ConfigLoadError } from '../shared/state/config-health'
 import {
@@ -21,13 +21,15 @@ import {
 } from './persistence-migrations'
 import type { CostsState } from '../shared/state/costs'
 import type { SnoozeEntry } from '../shared/state/snooze'
+import type { InboxState } from '../shared/state/inbox'
 import type { WorktreeReview } from '../shared/state/reviews'
+import type { WorktreeSubscription } from '../shared/state/subscriptions'
+import type { WorktreeOrigin } from '../shared/state/origins'
 import type { PreventSleepMode } from '../shared/state/settings'
 import type { JsonClaudePermissionMode } from '../shared/state/json-claude'
+import type { TourState } from '../shared/state/onboarding'
 
 export type { PersistedPane, PersistedPaneNode, PersistedTab }
-
-export type QuestStep = 'hidden' | 'spawn-second' | 'switch-between' | 'finale' | 'done'
 
 /** A configured backend (multi-backend UX, Tier 1).
  *  - `kind: 'local'` is the in-process Electron backend; exactly one exists,
@@ -101,6 +103,10 @@ export interface Config {
   // When false, Ness won't inject `--mcp-config <path>` pointing at the
   // bundled ness-control MCP server. Default is enabled (undefined/true).
   harnessMcpEnabled?: boolean
+  // When true, Chat tabs pass --prompt-suggestions. Opt-in: the bundled CLI
+  // can't pause suggestions yet, so with it on, background chats also pay
+  // for a suggestion generation every turn.
+  promptSuggestionsEnabled?: boolean
   // Persisted workspace panes nested by repoRoot → worktreePath → panes[].
   // Two repos can have worktrees with identical paths in theory, and the
   // multi-repo UI shows them together, so we key by repo to keep them distinct.
@@ -117,8 +123,8 @@ export interface Config {
   // as 'system'). Replaces the legacy single `theme` field; migration
   // splits the old value into mode + matching slot.
   themeMode?: 'light' | 'dark' | 'system'
-  // Theme id used when `themeMode` resolves to 'light'. Default
-  // 'solarized-light'.
+  // Theme id used when `themeMode` resolves to 'light'. Default 'light'
+  // (configs from before v10 are pinned to 'solarized-light' by migration).
   themeLight?: string
   // Theme id used when `themeMode` resolves to 'dark'. Default 'dark'.
   themeDark?: string
@@ -144,8 +150,8 @@ export interface Config {
   // New worktrees are branched from: 'remote' = fetch origin then branch
   // from origin/<default>, 'local' = branch from current HEAD.
   worktreeBase?: 'remote' | 'local'
-  // Default strategy for "Merge locally" action. Auto-updates to whatever
-  // was last used unless the user pinned one in Settings.
+  // How the PR panel's merge button merges on GitHub ('fast-forward' maps
+  // to GitHub's rebase method).
   mergeStrategy?: 'squash' | 'merge-commit' | 'fast-forward'
   // Density of each sidebar worktree row. 'comfy' (default) stacks the
   // detail cluster on a second line; 'compact' folds it onto the right of
@@ -154,6 +160,9 @@ export interface Config {
   // Which sidebar worktree rows list their tabs underneath. Missing =
   // DEFAULT_SIDEBAR_TABS_EXPANSION.
   sidebarTabsExpansion?: 'never' | 'selected' | 'all'
+  // Height of each project's sidebar row. Missing =
+  // DEFAULT_SIDEBAR_PROJECT_ROWS.
+  sidebarProjectRows?: 'full' | 'compact'
   // Per-density detail-item toggles for the sidebar row. Compact and
   // comfy have independent toggle sets. Missing keys/modes fall back to
   // DEFAULT_SIDEBAR_DETAILS.
@@ -187,10 +196,9 @@ export interface Config {
   // read time (see resolveBottomIconOrder). Absent from disk when the
   // user hasn't reordered anything.
   bottomIconOrder?: string[]
-  // Branches that have been merged locally via Ness, keyed by branch name.
-  // Value is the branch-tip SHA at merge time — if the branch later advances
-  // past this SHA, the flag is considered stale and the branch is no longer
-  // shown as merged.
+  // Sidebar project drag order as section scope keys (see
+  // SettingsState.sidebarProjectOrder). Absent until the user reorders.
+  sidebarProjectOrder?: string[]
   // Shell command to run after a worktree is created. Runs via login shell
    // with cwd=worktree and env vars HARNESS_WORKTREE_PATH, HARNESS_BRANCH,
    // HARNESS_REPO_ROOT. Failures are logged but don't block creation.
@@ -198,14 +206,22 @@ export interface Config {
   // Shell command to run before a worktree is removed. Same execution model
    // as setup. Failures are logged but don't block removal.
   worktreeTeardownCommand?: string
+  // Branches merged by the since-removed "Merge Locally" action, keyed by
+  // branch name. Value is the branch-tip SHA at merge time — if the branch
+  // later advances past this SHA, the flag is considered stale and pruned.
+  // Nothing adds entries any more; the map is read only so worktrees merged
+  // that way keep grouping under Merged / Closed until they're removed.
   locallyMerged?: Record<string, string>
-  // First-run parallelism quest — advances through steps as the user learns.
   // When true, pass --name "repo/branch" to Claude so sessions are named by
   // their worktree rather than auto-summarized. Also sets the name visible
   // to `claude --resume` and remote control.
   nameClaudeSessions?: boolean
+  // First-run sidebar tour. Absent means finished: only a fresh install
+  // (no config.json before this boot) is written with `eligible`, so every
+  // config that predates the tour skips it. A leftover `quest` key from the
+  // retired parallelism quest is ignored.
   onboarding?: {
-    quest?: QuestStep
+    tour?: TourState
   }
   // True once we've auto-starred ness-dev/ness on behalf of a
   // gh-cli-detected user. Sticky — if they later unstar manually, we
@@ -272,18 +288,31 @@ export interface Config {
   // agents and the corresponding /browser/* control endpoints reject calls.
   // Default is enabled (undefined/true).
   browserToolsEnabled?: boolean
-  // Unless true, chats can't be forked into a new worktree: the Chat tab menu
+  // When false, chats can't be forked into a new worktree: the Chat tab menu
   // action is hidden, create_worktree drops its forkConversation parameter,
   // and the system prompt omits the paragraph describing it.
-  // Default is disabled (undefined/false).
+  // Default is enabled (undefined/true).
   conversationForkEnabled?: boolean
   // 'view' = inspect tabs + spawn/navigate, but no clicking, typing, or
   // scrolling. 'full' = everything. Default 'full' (undefined treated as 'full').
   browserToolsMode?: 'view' | 'full'
-  // When true, the send_message MCP tool is advertised and the /messages
+  // Unless false, the send_message MCP tool is advertised and the /messages
   // endpoint accepts calls, letting an agent write into another worktree's
-  // chat. Default off (undefined treated as false).
+  // chat. Default on (undefined treated as true).
   worktreeMessagingEnabled?: boolean
+  /** loch blame gutter in the file viewer. Default ON, so only an explicit
+   *  `false` is written — absence means enabled. */
+  lochBlameEnabled?: boolean
+  // Repo roots opted in to loch recording (hooks installed in their worktrees).
+  lochRecordingRepos?: string[]
+  // Repo roots whose "Install history tracking" sidebar prompt was closed.
+  lochPromptDismissedRepos?: string[]
+  /** Record history in repos added from now on (asked in onboarding).
+   *  Absent = never answered. */
+  lochRecordNewRepos?: boolean
+  /** Per recording repo root, the loch version that last backfilled it; a
+   *  different binary at boot backfills that repo again. */
+  lochBackfilledVersions?: Record<string, string>
   /** Default ON, so only an explicit `false` is written — absence means
    *  enabled, same as browserToolsEnabled. */
   agentTabNamingEnabled?: boolean
@@ -293,10 +322,10 @@ export interface Config {
   // True once the user dismisses the "Switch to the new Chat mode"
   // overlay shown on Terminal Claude tabs.
   chatPromotionDismissed?: boolean
-  // When true, JSON-mode tabs delegate per-tool approval decisions to a
+  // Unless false, JSON-mode tabs delegate per-tool approval decisions to a
   // Haiku oneshot for obviously-safe tool calls. Productivity feature
-  // only — not a security boundary. Default off (undefined treated as
-  // false).
+  // only — not a security boundary. Default on (undefined treated as
+  // true), so only an explicit opt-out is written.
   autoApprovePermissions?: boolean
   // Optional project-specific guidance appended to the auto-approver's
   // policy prompt. Empty by default. Has no effect unless
@@ -309,6 +338,8 @@ export interface Config {
   // shared/permission-match.ts. Only json-mode consults it; terminal
   // tabs prompt in Claude's own TUI and persist separately.
   permissionRules?: unknown[]
+  // repoRoot → approved .ness.json setupCommand (permissions slice).
+  approvedSetupCommands?: Record<string, unknown>
   // Diagnostic toggle (no UI): when true, json-mode tabs spawn the user's
   // PATH `claude` instead of the bundled one. Default off.
   useSystemClaudeForJsonMode?: boolean
@@ -316,6 +347,11 @@ export interface Config {
   // historical look). 'comfy' bumps font sizes, padding, and corner
   // radius for newcomers / screen-sharing.
   jsonModeChatDensity?: 'compact' | 'comfy'
+  // 'reading' caps the chat transcript at a centred column. Default
+  // (undefined) is 'full', spanning the whole pane.
+  jsonModeChatWidth?: 'reading' | 'full'
+  // How a Chat tab's Subagents column starts. Undefined = 'expanded'.
+  subagentsColumnDefault?: 'expanded' | 'collapsed'
   // Global UI density. Undefined = 'small' (the historical look at 16px
   // root font-size). 'x-small' = 14px, 'medium' = 18px, 'large' = 20px,
   // 'x-large' = 22px.
@@ -330,6 +366,8 @@ export interface Config {
   // of the viewport instead of auto-scrolling to the bottom. Default true
   // (undefined = follow the tail, matches historical behavior).
   autoScrollToBottom?: boolean
+  // When false, finished chat turns render fully expanded. Default true.
+  collapseFinishedTurns?: boolean
   // Permission mode applied when a brand-new json-mode session spawns.
   // Existing sessions keep whatever mode they were last in. Default
   // 'acceptEdits' (auto-allow Edit/Write, still ask for Bash etc.).
@@ -351,6 +389,8 @@ export interface Config {
   // Snoozed worktrees keyed by absolute path. Wakes when wakeAt is reached
   // or when the worktree's effective state transitions to 'processing'.
   snooze?: Record<string, SnoozeEntry>
+  /** Inbox turn summaries + read marks (see shared/state/inbox.ts). */
+  inbox?: InboxState
   /** Worktree paths the user has pinned to the top of the sidebar. */
   pinned?: Record<string, true>
   // Default duration (days) for plain-click snooze. Min 1, default 7.
@@ -372,6 +412,10 @@ export interface Config {
   // When true, all announcement banners are suppressed regardless of
   // feed contents.
   announcementsMuted?: boolean
+  // Epoch ms of this install's first launch. Announcements published at
+  // or before it are hidden so new users don't get a backlog of old news.
+  // Installs that predate the field are stamped 0 (see applyFirstLaunchDefault).
+  firstLaunchAt?: number
   // When true, the sidebar's Reviewing group surfaces PRs where the user
   // is a requested reviewer (across all Ness repos) as phantom entries
   // that open the "new worktree from PR" screen on click. Default off.
@@ -383,6 +427,12 @@ export interface Config {
   // Review viewer comments keyed by worktree path (the `reviews` slice's
   // byPath). Pruned when a worktree is removed.
   reviews?: Record<string, WorktreeReview>
+  // Agent-to-worktree progress subscriptions (the `subscriptions` slice).
+  // Pruned when either end's worktree is removed.
+  worktreeSubscriptions?: WorktreeSubscription[]
+  // Which agent Chat tab created each worktree (the `origins` slice).
+  // Pruned when the worktree is removed.
+  worktreeOrigins?: Record<string, WorktreeOrigin>
   // Persisted alias map: worktree path → user-defined display alias.
   aliases?: Record<string, string>
   // Wake-lock mode: hold a power-save blocker 'off' | while any agent
@@ -391,6 +441,8 @@ export interface Config {
   preventSleepMode?: PreventSleepMode
   /** Absent ⇒ 'draft'. */
   agentReviewDelivery?: 'auto'
+  /** Default off; only `true` is written. */
+  agentReviewsEnabled?: boolean
   autoReviewOnGreenCi?: boolean
   /** Absent ⇒ 'inherit' (same agent as the requester). */
   reviewAgent?: 'claude' | 'codex' | 'cursor'
@@ -404,6 +456,7 @@ export const DEFAULT_WORKTREE_BASE: 'remote' | 'local' = 'remote'
 export const DEFAULT_MERGE_STRATEGY: 'squash' | 'merge-commit' | 'fast-forward' = 'squash'
 export const DEFAULT_SIDEBAR_DENSITY: 'compact' | 'comfy' = 'comfy'
 export const DEFAULT_SIDEBAR_TABS_EXPANSION: 'never' | 'selected' | 'all' = 'selected'
+export const DEFAULT_SIDEBAR_PROJECT_ROWS: 'full' | 'compact' = 'full'
 
 export const AVAILABLE_THEMES = [
   'dark',
@@ -415,7 +468,12 @@ export const AVAILABLE_THEMES = [
   'one-dark',
   'solarized-dark',
   'solarized-light',
-  'cyberfunk'
+  'cyberfunk',
+  'light',
+  'catppuccin-latte',
+  'gruvbox-light',
+  'tokyo-night-day',
+  'one-light'
 ] as const
 
 /** App background hex for each theme — used for the Electron window backgroundColor
@@ -430,7 +488,12 @@ export const THEME_APP_BG: Record<string, string> = {
   'one-dark': '#282c34',
   'solarized-dark': '#002b36',
   'solarized-light': '#fdf6e3',
-  'cyberfunk': '#000000'
+  'cyberfunk': '#000000',
+  'light': '#ffffff',
+  'catppuccin-latte': '#eff1f5',
+  'gruvbox-light': '#fbf1c7',
+  'tokyo-night-day': '#e1e2e7',
+  'one-light': '#fafafa'
 }
 
 export const DEFAULT_CLAUDE_COMMAND = 'claude'
@@ -457,6 +520,8 @@ export const DEFAULT_HARNESS_SYSTEM_PROMPT = `You are running inside Ness, a des
 
 - mcp__ness-control__create_worktree: Create a new worktree with its own agent session. Always provide a detailed initialPrompt so the new session has full context. Pass an optional alias — a short, human-readable label (Title Case with spaces, like "Auth Refactor" or "PR 214 Review"), not a kebab-case branch-style slug. Think tab title, not branch name.
 - mcp__ness-control__list_worktrees: List all active worktrees.
+- mcp__ness-control__create_project: Create a brand-new git repo (with an initial commit) and add it to the Ness sidebar. Use when the user asks you to start a new project. Then call create_worktree with the returned repoRoot to start building in it.
+- mcp__ness-control__add_repo: Add an existing git repo on disk to the Ness sidebar, so create_worktree can target it by repoRoot.
 - mcp__ness-control__set_worktree_alias: Give a worktree a short display name shown in the sidebar, window title, and tab strip. Defaults to the caller's worktree. Cosmetic only — never touches git. Aliases should read like a human-written tab title ("Auth Refactor", "Fix Login Bug", "PR 214 Review") — Title Case with spaces, a few words max — NOT a kebab-case slug like "auth-refactor" or "fix-login-bug" (that just duplicates what the branch name already conveys). Use it when the user gives the task a memorable label, or when the generated branch name is too long or technical to scan at a glance.
 - mcp__ness-control__clear_worktree_alias: Remove a worktree's display alias so its branch name shows again. Defaults to the caller's worktree.
 ${HARNESS_SYSTEM_PROMPT_TAB_NAMING_SECTION}
@@ -472,6 +537,7 @@ Ness also exposes embedded browser tabs — you can open a browser alongside the
 - navigate_tab, back_tab, forward_tab, reload_tab: drive the tab.
 - get_tab_clickables: returns a compact JSON snapshot of in-viewport interactive elements (buttons, links, inputs, [role=button|link|tab|menuitem|checkbox|radio|switch|option|combobox|searchbox|textbox], [tabindex], [contenteditable], [onclick]) — including elements inside open shadow roots. Each entry is {role, name, cx, cy, w, h} with the click center already computed.
 - click_tab, type_tab, scroll_tab, show_cursor: interact with the page — click at (x, y), type into the focused field, scroll, or just move the visible cursor overlay so the user can see what you're about to do.
+- eval_tab: run a JS expression (or a block that \`return\`s; \`await\` works) in the page and get the result back as JSON. Use it to measure layout and read computed state — getBoundingClientRect(), scrollWidth vs clientWidth, getComputedStyle(), app state — instead of inferring it from screenshots or DOM dumps, and as an escape hatch for what the other tools can't do (e.g. window.scrollTo when scroll_tab won't move an emulated viewport). It runs with the page's cookies and session, so keep it to reading and debugging; for clicking, still use get_tab_clickables + click_tab.
 - screenshot_tab: visual verification. Returns JPEG quality 70 by default for context-efficiency; ask for format:'png' only when lossless matters. Screenshot dimensions match the CSS viewport, so coords observed in a screenshot can be passed straight to click_tab. The result also carries the path the capture was saved to.
 - set_tab_viewport: emulate a viewport size — this is how you check a page's mobile layout. The page lays out at exactly the size you ask for regardless of the user's pane size, and screenshots + clickables come back in that size. 600px wide or less also turns on mobile emulation (viewport meta tag, touch events, an iPhone user agent so UA-sniffing sites serve their mobile page). Call it with no width/height to go back to the pane size.
 
@@ -544,11 +610,14 @@ export function loadConfig(): Config {
     runMigrations(parsed)
     configLoadError = null
     writesSuspended = false
-    return applyConnectionDefaults({
-      ...DEFAULT_CONFIG,
-      ...(parsed as Partial<Config>),
-      schemaVersion: SCHEMA_VERSION
-    })
+    return applyFirstLaunchDefault(
+      applyConnectionDefaults({
+        ...DEFAULT_CONFIG,
+        ...(parsed as Partial<Config>),
+        schemaVersion: SCHEMA_VERSION
+      }),
+      true
+    )
   } catch (e) {
     // A missing file is the normal first-run case — nothing to preserve,
     // nothing the user broke, so just load defaults. Anything else (bad
@@ -557,6 +626,14 @@ export function loadConfig(): Config {
     if ((e as NodeJS.ErrnoException).code === 'ENOENT') {
       configLoadError = null
       writesSuspended = false
+      // Persist right away so the first-launch stamp survives even if
+      // nothing else triggers a save before the next boot.
+      const fresh = applyFirstLaunchDefault(
+        { ...defaultConfig(), onboarding: { tour: { step: 'eligible' } } },
+        false
+      )
+      saveConfigSync(fresh)
+      return fresh
     } else {
       configLoadError = {
         message: e instanceof Error ? e.message : String(e),
@@ -566,8 +643,26 @@ export function loadConfig(): Config {
       writesSuspended = true
       console.error('Failed to load config (quarantined, writes suspended):', e)
     }
-    return defaultConfig()
+    // A corrupt file still means an existing install.
+    return applyFirstLaunchDefault(defaultConfig(), true)
   }
+}
+
+/** Stamp `firstLaunchAt` if it's missing. A fresh install (no config.json
+ *  before this boot) gets `now`; an install that already had a config but
+ *  predates the field gets 0, so existing users keep seeing every
+ *  announcement. An existing value is never changed.
+ *
+ *  Pure for testability; `loadConfig` calls it on the loaded config. */
+export function applyFirstLaunchDefault(
+  config: Config,
+  configExisted: boolean,
+  now: number = Date.now()
+): Config {
+  if (typeof config.firstLaunchAt === 'number' && Number.isFinite(config.firstLaunchAt)) {
+    return config
+  }
+  return { ...config, firstLaunchAt: configExisted ? 0 : now }
 }
 
 /** Raw bytes of config.json for the in-app recovery editor; '' if unreadable. */
@@ -611,7 +706,7 @@ export function validateConfigFile(): { ok: true } | { ok: false; error: string 
 export function discardCorruptConfigAndReset(): Config {
   writesSuspended = false
   configLoadError = null
-  const fresh = defaultConfig()
+  const fresh = applyFirstLaunchDefault(defaultConfig(), true)
   saveConfigSync(fresh)
   return fresh
 }
@@ -650,6 +745,9 @@ let saveTimeout: ReturnType<typeof setTimeout> | null = null
 function writeFileAtomic(contents: string): void {
   const target = getConfigPath()
   const tmp = `${target}.tmp`
+  // Electron's userData dir may not exist yet on a fresh install (loadConfig
+  // runs before app.ready), and the first-run save would otherwise ENOENT.
+  mkdirSync(dirname(target), { recursive: true })
   writeFileSync(tmp, contents)
   renameSync(tmp, target)
 }

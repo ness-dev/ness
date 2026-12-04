@@ -13,6 +13,7 @@ import {
   ArrowRight,
   Bell,
   Bot,
+  Braces,
   CalendarClock,
   Camera,
   CircleCheck,
@@ -23,6 +24,8 @@ import {
   FilePen,
   FilePlus,
   FileText,
+  FolderInput,
+  FolderPlus,
   FolderSearch,
   FolderTree,
   GitBranch,
@@ -128,6 +131,8 @@ export const SkillIcon: ToolIcon = ({ className }) => <Sparkles className={class
 export const AlarmIcon: ToolIcon = ({ className }) => <AlarmClock className={className} />
 export const CronIcon: ToolIcon = ({ className }) => <CalendarClock className={className} />
 export const AskIcon: ToolIcon = ({ className }) => <MessageCircleQuestion className={className} />
+export const NewProjectIcon: ToolIcon = ({ className }) => <FolderPlus className={className} />
+export const AddRepoIcon: ToolIcon = ({ className }) => <FolderInput className={className} />
 export const WorktreeIcon: ToolIcon = ({ className }) => <FolderTree className={className} />
 export const NotebookIcon: ToolIcon = ({ className }) => <Notebook className={className} />
 export const BellIcon: ToolIcon = ({ className }) => <Bell className={className} />
@@ -151,6 +156,7 @@ export const ReloadIcon: ToolIcon = ({ className }) => <RotateCw className={clas
 export const BackIcon: ToolIcon = ({ className }) => <ArrowLeft className={className} />
 export const ForwardIcon: ToolIcon = ({ className }) => <ArrowRight className={className} />
 export const DomIcon: ToolIcon = ({ className }) => <Code className={className} />
+export const EvalIcon: ToolIcon = ({ className }) => <Braces className={className} />
 export const ClickablesIcon: ToolIcon = ({ className }) => <Crosshair className={className} />
 export const ConsoleIcon: ToolIcon = ({ className }) => <SquareTerminal className={className} />
 export const UrlIcon: ToolIcon = ({ className }) => <Link className={className} />

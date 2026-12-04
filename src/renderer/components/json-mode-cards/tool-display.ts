@@ -5,6 +5,7 @@
 // as "Brand · Title Cased Action" with a brand icon when we have one.
 
 import {
+  AddRepoIcon,
   AlarmIcon,
   AnthropicIcon,
   AsanaIcon,
@@ -22,6 +23,7 @@ import {
   ConsoleIcon,
   CursorIcon,
   DomIcon,
+  EvalIcon,
   ForwardIcon,
   ClickupIcon,
   CloudflareIcon,
@@ -54,6 +56,7 @@ import {
   MysqlIcon,
   NavigateIcon,
   NetlifyIcon,
+  NewProjectIcon,
   NewTabIcon,
   NotebookIcon,
   NotionIcon,
@@ -325,6 +328,22 @@ function titleCaseServer(server: string): string {
     .trim()
 }
 
+/** How an MCP server itself reads: its brand label and icon, or the
+ *  title-cased server name with the generic plug for unknown servers.
+ *  Spellings of one brand (`ness-control` / `harness-control`,
+ *  `claude_ai_Gmail` / `gmail`) share a `key`, so a list grouped by it
+ *  doesn't split one server in two. */
+export function getMcpServerDisplay(server: string): {
+  key: string
+  label: string
+  icon: ToolIcon
+} {
+  const normalized = normalizeServerName(server)
+  const brand = MCP_BRANDS[normalized]
+  if (brand) return { key: brand.label.toLowerCase(), label: brand.label, icon: brand.icon }
+  return { key: normalized, label: titleCaseServer(server), icon: McpGenericIcon }
+}
+
 export function getToolDisplay(name: string | undefined): ToolDisplay {
   if (!name) return { label: 'Tool', compactLabel: 'Tool', icon: null }
 
@@ -396,6 +415,7 @@ const NESS_ACTIONS: Record<string, ToolAction> = {
   forward_tab: { icon: ForwardIcon, one: 'navigation', many: 'navigations' },
   reload_tab: { icon: ReloadIcon, one: 'reload', many: 'reloads' },
   get_tab_dom: { icon: DomIcon, one: 'DOM read', many: 'DOM reads' },
+  eval_tab: { icon: EvalIcon, one: 'page script', many: 'page scripts' },
   get_tab_clickables: {
     icon: ClickablesIcon,
     one: 'element scan',
@@ -421,12 +441,19 @@ const NESS_ACTIONS: Record<string, ToolAction> = {
   create_worktree: { icon: BranchIcon, one: 'worktree', many: 'worktrees' },
   list_worktrees: { icon: ListIcon, one: 'worktree list', many: 'worktree lists' },
   list_repos: { icon: ListIcon, one: 'repo list', many: 'repo lists' },
+  create_project: { icon: NewProjectIcon, one: 'new project', many: 'new projects' },
+  add_repo: { icon: AddRepoIcon, one: 'repo add', many: 'repo adds' },
   rename_worktree: { icon: RenameIcon, one: 'rename', many: 'renames' },
   set_worktree_alias: { icon: RenameIcon, one: 'rename', many: 'renames' },
   clear_worktree_alias: { icon: RenameIcon, one: 'rename', many: 'renames' },
   set_tab_name: { icon: RenameIcon, one: 'rename', many: 'renames' },
   send_message: { icon: MessageIcon, one: 'message', many: 'messages' },
   list_tabs: { icon: TabListIcon, one: 'tab list', many: 'tab lists' },
+  subscribe_to_worktree: { icon: MessageIcon, one: 'subscription', many: 'subscriptions' },
+  unsubscribe_from_worktree: { icon: MessageIcon, one: 'unsubscribe', many: 'unsubscribes' },
+  list_subscriptions: { icon: ListIcon, one: 'subscription list', many: 'subscription lists' },
+  report_progress: { icon: MessageIcon, one: 'progress report', many: 'progress reports' },
+  get_worktree_status: { icon: BranchIcon, one: 'status check', many: 'status checks' },
   list_review_comments: { icon: ListIcon, one: 'comment list', many: 'comment lists' },
   add_review_comment: { icon: ReviewCommentIcon, one: 'review comment', many: 'review comments' },
   reply_to_comment: { icon: ReplyIcon, one: 'reply', many: 'replies' },

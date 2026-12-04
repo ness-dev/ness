@@ -18,7 +18,7 @@ import type { AgentKind } from '../shared/state/terminals'
 
 export interface PersistedTab {
   id: string
-  type: 'agent' | 'shell' | 'browser' | 'json-claude'
+  type: 'agent' | 'shell' | 'browser' | 'json-claude' | 'review' | 'file' | 'diff'
   label: string
   agentKind?: AgentKind
   sessionId?: string
@@ -43,6 +43,15 @@ export interface PersistedTab {
   customLabelSource?: 'agent'
   /** For a reviewer Chat tab: the tab that requested the review. */
   reviewOf?: string
+  /** For file + diff tabs: worktree-relative path. */
+  filePath?: string
+  /** For diff tabs: which diff the tab shows. */
+  staged?: boolean
+  branchDiff?: boolean
+  commitHash?: string
+  /** For review tabs: the commit selection. Both unset = whole branch. */
+  reviewFromCommit?: string
+  reviewToCommit?: string
 }
 
 export interface PersistedPane {
@@ -211,6 +220,34 @@ export const migrations: Migration[] = [
   // on a stable starting point.
   (_c) => {
     // no-op
+  },
+
+  // v8 → v9: auto-approve and agent reviews changed defaults. Only configs
+  // that already exist reach here — a fresh install starts at the current
+  // version — so this pins the old behaviour for upgraders without touching
+  // new users.
+  //  - autoApprovePermissions now defaults on, and the old setter recorded
+  //    "off" by deleting the key. An absent key on an existing install
+  //    therefore means the user chose (or kept) manual approval; write it
+  //    down so the new default can't silently remove that step.
+  //  - agentReviewsEnabled is a new master switch, default off, that also
+  //    gates autoReviewOnGreenCi. Someone already using auto-review gets the
+  //    switch on so it keeps firing.
+  (c) => {
+    if (c.autoApprovePermissions === undefined) c.autoApprovePermissions = false
+    if (c.agentReviewsEnabled === undefined && c.autoReviewOnGreenCi === true) {
+      c.agentReviewsEnabled = true
+    }
+  },
+
+  // v9 → v10: the default light theme moved from Solarized Light to the new
+  // neutral 'light'. The setter recorded "Solarized Light" by deleting the
+  // key (it was the default), so an absent `themeLight` on an existing
+  // install can't be told apart from "picked Solarized Light on purpose".
+  // Pin it, so nobody's light mode changes under them; fresh installs start
+  // at the current version and get the new default.
+  (c) => {
+    if (c.themeLight === undefined) c.themeLight = 'solarized-light'
   }
 ]
 

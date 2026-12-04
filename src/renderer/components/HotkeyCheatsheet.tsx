@@ -34,6 +34,8 @@ function buildGroups(hotkeys: Record<Action, HotkeyBinding>): ShortcutGroup[] {
         { label: 'Rename tab', binding: b('renameTab') },
         { label: 'Next tab', binding: b('nextTab') },
         { label: 'Previous tab', binding: b('prevTab') },
+        { label: 'Back to previous tab', binding: b('historyBack') },
+        { label: 'Forward to next tab', binding: b('historyForward') },
         { label: 'Split pane right', binding: b('splitPaneRight') },
         { label: 'Split pane down', binding: b('splitPaneDown') },
       ],
@@ -43,8 +45,6 @@ function buildGroups(hotkeys: Record<Action, HotkeyBinding>): ShortcutGroup[] {
       rows: [
         { label: 'Toggle sidebar', binding: b('toggleSidebar') },
         { label: 'Toggle right column', binding: b('toggleRightColumn') },
-        { label: 'Toggle command center', binding: b('toggleCommandCenter') },
-        { label: 'Toggle task list', binding: b('toggleTaskList') },
       ],
     },
     {
@@ -52,6 +52,7 @@ function buildGroups(hotkeys: Record<Action, HotkeyBinding>): ShortcutGroup[] {
       rows: [
         { label: 'New worktree', binding: b('newWorktree') },
         { label: 'Refresh worktrees', binding: b('refreshWorktrees') },
+        { label: 'Jump to next thing that needs you', binding: b('jumpToInbox') },
         { label: 'Open PR in browser', binding: b('openPR') },
         { label: 'Open in editor', binding: b('openInEditor') },
         { label: 'Find in terminal or chat', binding: 'Cmd+F' },

@@ -1,17 +1,18 @@
-import { useState, useEffect, useCallback, useRef, useMemo, useOptimistic, startTransition } from 'react'
+import { useState, useEffect, useCallback, useRef, useMemo, useOptimistic, startTransition, lazy, Suspense } from 'react'
 import { NessMark } from './components/NessMark'
-import { LOCAL_BACKEND_ID, useAppState, useLocalAppState, useActiveBackend, useAllBackendStatesSelector, useSettings, usePrs, useOnboarding, useHooks, useWorktrees, useTerminals, usePanes, useLastActive, useUpdater, useRepoConfigs, useAnnouncements, useAssignedPRs, useConfigLoadError, useAliasForWorktree } from './store'
+import { pickActiveAnnouncement } from '../shared/announcement-pick'
+import { LOCAL_BACKEND_ID, useAppState, useLocalAppState, useActiveBackend, useAllBackendStatesSelector, selectHistoryPromptRepos, useSettings, usePrs, useOnboarding, useHooks, useWorktrees, useTerminals, usePanes, useLastActive, useUpdater, useRepoConfigs, useAnnouncements, useAssignedPRs, useConfigLoadError, useAliasForWorktree } from './store'
 import { getBackendFor } from './backend'
 import { useGlobalBackend, useBackendForWorktree } from './backend-routing'
-import { useTailLineBuffer } from './hooks/useTailLineBuffer'
 import { useTabHandlers } from './hooks/useTabHandlers'
 import { useHotkeyHandlers } from './hooks/useHotkeyHandlers'
 import { useWorktreeHandlers } from './hooks/useWorktreeHandlers'
+import { useTabHistory } from './hooks/useTabHistory'
 import { useWorktreeCollapse } from './hooks/useWorktreeCollapse'
-import { useWorktreeListModel, useTabsByWorktree } from './hooks/useWorktreeListModel'
-import type { Worktree, TerminalTab, PtyStatus, QuestStep, PendingWorktree, UpdaterStatus, RepoConfig, PaneNode, ForkSource, AgentKind } from './types'
-import { getLeaves, findLeaf } from '../shared/state/terminals'
-import { CheckCircle2, FolderOpen } from 'lucide-react'
+import { useProjectAccordion, useTabsByWorktree, useWorktreeListBase } from './hooks/useWorktreeListModel'
+import type { Worktree, TerminalTab, PtyStatus, PendingWorktree, UpdaterStatus, RepoConfig, PaneNode, ForkSource, AgentKind } from './types'
+import { getLeaves, findLeaf, findLeafByTabId } from '../shared/state/terminals'
+import { CheckCircle2, FolderOpen, Loader2 } from 'lucide-react'
 import { BUILT_IN_THEMES_BY_MODE } from './themes'
 import { SCALES, scaleSpec } from '../shared/state/settings'
 import { useActiveTheme } from './hooks/useActiveTheme'
@@ -19,32 +20,38 @@ import { useHoldToQuit } from './hooks/useHoldToQuit'
 import { applyTheme, effectiveAppBg } from './theme-apply'
 import { getBackend } from './backend'
 import { HotkeysProvider, Tooltip } from './components/Tooltip'
-import { Sidebar } from './components/Sidebar'
+import { Sidebar, type SidebarView } from './components/Sidebar'
+import { buildInboxModelFromMerged, nextInboxItem, prEventFor, type InboxItem } from './inbox-model'
+import { showToast } from './toast'
 import { ResizeHandle } from './components/ResizeHandle'
 import { AppTitleSegment } from './components/AppTitleSegment'
 import { NewWorktreeScreen, onOpenForkIntoWorktree } from './components/NewWorktreeScreen'
 import { CreatingWorktreeScreen } from './components/CreatingWorktreeScreen'
 import { DeletingWorktreeScreen } from './components/DeletingWorktreeScreen'
-import { QuestCard } from './components/QuestCard'
+import { FirstRunTour } from './components/FirstRunTour'
+import { CenterEmptyState, centerEmptyMode } from './components/CenterEmptyState'
+import { pickInitialWorktree } from './initial-worktree'
 import { WorkspaceView } from './components/WorkspaceView'
 import { QuakeTerminal } from './components/QuakeTerminal'
 import { RightColumn } from './components/RightColumn'
 import { BackendScope } from './backend-scope'
 import { repoKeyFor } from './worktree-list-model'
 import { useMergedWorktrees, useFleetWorktrees } from './hooks/useMergedWorktrees'
+import { closeTabConfirmReason } from './close-tab-guard'
 import { getFleetWorktreeLists } from './merge-backend-states'
 import { CollapsedSidebar } from './components/CollapsedSidebar'
 import { CollapsedRightPanel } from './components/CollapsedRightPanel'
 import { Settings } from './components/Settings'
 import { WeeklyWrappedScreen } from './components/WeeklyWrappedScreen'
 import { Guide } from './components/Guide'
-import { AGENT_REGISTRY } from '../shared/agent-registry'
+import { AGENT_REGISTRY, getAgentInfo, supportsChat } from '../shared/agent-registry'
+import { defaultSelectedRepoRoots, type DiscoveredWork } from '../shared/work-discovery'
+import { ImportWorkStep } from './components/ImportWorkStep'
 import { AgentIcon } from './components/AgentIcon'
-import { InterfaceToggle } from './components/InterfaceToggle'
 import { Activity } from './components/Activity'
 import { Cleanup } from './components/Cleanup'
-import { CommandCenter } from './components/CommandCenter'
-import { TaskListView } from './components/TaskListView'
+// Lazy: React Flow + ELK are only needed once someone opens the graph.
+const SubscriptionGraphView = lazy(() => import('./components/SubscriptionGraphView'))
 import { CommandPalette } from './components/CommandPalette'
 import { HotkeyCheatsheet } from './components/HotkeyCheatsheet'
 import { NewProjectScreen } from './components/NewProjectScreen'
@@ -55,6 +62,7 @@ import { ReportIssueScreen, onOpenReportIssue, type OpenReportIssueDetail } from
 import { AddBackendModal } from './components/AddBackendModal'
 import { InvalidConfigModal } from './components/InvalidConfigModal'
 import { MonacoWorkerFailedBanner } from './components/MonacoWorkerFailedBanner'
+import { HistoryTrackingExplainer } from './components/HistoryTrackingExplainer'
 import { PerfMonitorHUD } from './components/PerfMonitorHUD'
 import { GitHubApiLogPanel } from './components/GitHubApiLogPanel'
 import { HoldToQuitOverlay } from './components/HoldToQuitOverlay'
@@ -65,6 +73,8 @@ import { ErrorBoundary } from './components/ErrorBoundary'
 import { useViewport } from './hooks/useViewport'
 import { MobileApp } from './components/MobileApp'
 import { harnessReleaseNotesUrl } from '../shared/constants'
+import { windowControlsKind } from './window-controls'
+import { setNotchInset } from './notch'
 
 function isPendingId(id: string | null | undefined): id is string {
   return typeof id === 'string' && id.startsWith('pending:')
@@ -74,6 +84,15 @@ function isPendingId(id: string | null | undefined): id is string {
 // top-bar content — clears the macOS traffic lights. Also the left edge of
 // the "Ness" title segment when it sits above the sidebar.
 const TITLE_LEADING_PX = 80
+
+const WINDOW_CONTROLS = windowControlsKind()
+
+// Set at module load — before first paint — by both the Electron and the
+// web-client entry, which share only App. Drives the titlebar clearance
+// overrides in styles.css.
+if (typeof document !== 'undefined') {
+  document.documentElement.dataset.windowControls = WINDOW_CONTROLS
+}
 
 // Static cap for the sidebar's resizable width. The title segment above the
 // sidebar fills whatever width is chosen, so the cap is a pure UX choice,
@@ -185,6 +204,16 @@ function DesktopApp(): JSX.Element {
   // holding the full states re-rendered App on every streamed chat token
   // from any host. This only changes when some backend's list does.
   const fleetWorktreeLists = useAllBackendStatesSelector(getFleetWorktreeLists)
+  // loch history tracking: which repos get the sidebar nudge, and which one's
+  // full-screen explainer is open (per-client UI focus, so plain state).
+  const historyPromptRepos = useAllBackendStatesSelector(selectHistoryPromptRepos)
+  const [historyTrackingRepo, setHistoryTrackingRepo] = useState<string | null>(null)
+  const dismissHistoryPrompt = useCallback(
+    (repoRoot: string) => {
+      void getBackendFor(mergedData.repoBackendId[repoRoot] ?? null).setLochPromptDismissed(repoRoot, true)
+    },
+    [mergedData.repoBackendId]
+  )
   useEffect(() => {
     setOpenedWorktrees((prev) => {
       if (prev.size === 0) return prev
@@ -244,7 +273,7 @@ function DesktopApp(): JSX.Element {
   // the worktree's identity, not a convenience.
   // DERIVED, never stored. Every path that changes the selected worktree
   // would otherwise have to remember to update a stored copy, and six of
-  // them didn't: hotkey cycling (x2), Command Center, Command Palette,
+  // them didn't: hotkey cycling (x2), the old Command Center, Command Palette,
   // "go to main", and the stale-focus reset. Each left the chrome reading
   // a different backend than the one hosting the open worktree.
   //
@@ -286,7 +315,7 @@ function DesktopApp(): JSX.Element {
   // Pane trees across ALL backends. `usePanes()` would be the active
   // backend's slice only, which silently breaks every cross-backend lookup
   // below: `activeWorkspaceVisible` would find no tree for a remote
-  // worktree and render the "Select a worktree to begin" fallback at the
+  // worktree and render the empty-center fallback at the
   // same time as the workspace it claims isn't there.
   const panes = mergedData.panes
   const [activePaneId, setActivePaneId] = useState<Record<string, string>>({})
@@ -304,6 +333,7 @@ function DesktopApp(): JSX.Element {
     }
     return out
   }, [panes, activePaneId])
+  const focusedTabId = activeWorktreeId ? activeTabId[activeWorktreeId] ?? null : null
   // Per-terminal status/pendingTool/shellActivity all live in the
   // main-process store. Hooks in main/hooks.ts (status) and
   // main/pty-manager.ts (shellActivity, exit) dispatch through the store;
@@ -331,6 +361,11 @@ function DesktopApp(): JSX.Element {
   // dispatch through dedicated methods; the boot-time "already installed?"
   // detection lives in main.
   const { consent: hooksConsent } = useHooks()
+  // Step 3's history half only makes sense where loch exists or Ness can
+  // download it for this platform.
+  const historyOffered = useAppState((s) => s.loch.available || s.loch.installable)
+  // Form draft for step 3's history checkbox until "Install hooks" applies it.
+  const [recordHistoryDraft, setRecordHistoryDraft] = useState(true)
   const updaterStatus = useUpdater().status
   const [updateBannerDismissed, setUpdateBannerDismissed] = useState(false)
   const [manualUpdateBannerDismissed, setManualUpdateBannerDismissed] = useState(false)
@@ -364,16 +399,24 @@ function DesktopApp(): JSX.Element {
   }, [rightPanelWidth])
   const collapse = useWorktreeCollapse()
   const {
-    collapsedRepos,
-    setCollapsedRepos,
     setCollapsedGroups,
     unifiedRepos,
     setUnifiedRepos,
     isGroupCollapsed,
     toggleGroup,
-    toggleRepo
+    togglePinnedOpen,
+    toggleProjects
   } = collapse
-  const worktreeListModel = useWorktreeListModel(collapse)
+  // Two halves: hotkeys only need order + grouping, so they read the base
+  // and don't rebuild their action map on every worktree switch.
+  const worktreeListBase = useWorktreeListBase(collapse)
+  const worktreeListModel = useProjectAccordion(worktreeListBase, activeWorktreeId, collapse.pinnedOpenRepos)
+  // The palette groups by status; within a group, list worktrees in sidebar
+  // order so a dragged project order carries over.
+  const paletteWorktrees = useMemo(() => {
+    const rank = new Map(worktreeListBase.orderedPaths.map((p, i) => [p, i]))
+    return [...worktrees].sort((a, b) => (rank.get(a.path) ?? Number.MAX_SAFE_INTEGER) - (rank.get(b.path) ?? Number.MAX_SAFE_INTEGER))
+  }, [worktrees, worktreeListBase.orderedPaths])
   const handleSidebarResize = useCallback((delta: number) => {
     setSidebarWidth((w) => Math.max(160, Math.min(SIDEBAR_MAX_PX, w + delta)))
   }, [])
@@ -413,7 +456,6 @@ function DesktopApp(): JSX.Element {
     return onOpenForkIntoWorktree((source) => {
       setShowActivity(false)
       setShowCleanup(false)
-      setShowCommandCenter(false)
       setNewWorktreeRepo(worktreeRepoByPath[source.worktreePath])
       setNewWorktreeForkSource(source)
       setShowNewWorktree(true)
@@ -422,7 +464,6 @@ function DesktopApp(): JSX.Element {
   const handleOpenAssignedPR = useCallback((repoRoot: string, prNumber: number) => {
     setShowActivity(false)
     setShowCleanup(false)
-    setShowCommandCenter(false)
     setNewWorktreeRepo(repoRoot)
     setNewWorktreeInitialPRNumber(prNumber)
     setShowNewWorktree(true)
@@ -436,8 +477,8 @@ function DesktopApp(): JSX.Element {
   const [showMyWeek, setShowMyWeek] = useState(false)
   const [showActivity, setShowActivity] = useState(false)
   const [showCleanup, setShowCleanup] = useState(false)
-  const [showCommandCenter, setShowCommandCenter] = useState(false)
-  const [showTaskList, setShowTaskList] = useState(false)
+  /** Repo the subscription graph is showing, or null when it's closed. */
+  const [graphRepo, setGraphRepo] = useState<string | null>(null)
   const [showCommandPalette, setShowCommandPalette] = useState(false)
   const [commandPaletteMode, setCommandPaletteMode] = useState<'root' | 'files'>('root')
   const [showPerfMonitor, setShowPerfMonitor] = useState(false)
@@ -458,10 +499,63 @@ function DesktopApp(): JSX.Element {
   // explicit confirmation separately for the onboarding step checkmarks.
   const [themeChosen, setThemeChosen] = useState(false)
   const [agentChosen, setAgentChosen] = useState(false)
-  // Only subscribe to the PTY stream when CommandCenter is open. Without
-  // this gate, a chatty PTY pegs the renderer with re-renders for output
-  // nobody is currently looking at.
-  const tailLines = useTailLineBuffer(showCommandCenter)
+  // Onboarding import. The scan result is a picker for this one wizard —
+  // per-client form state, not something another viewer needs to mirror.
+  const [existingWork, setExistingWork] = useState<DiscoveredWork | null>(null)
+  const [workScanned, setWorkScanned] = useState(false)
+  const [importSelection, setImportSelection] = useState<ReadonlySet<string>>(() => new Set())
+  const [importing, setImporting] = useState(false)
+  const [importError, setImportError] = useState<string | null>(null)
+  // The agent step was answered from the scan rather than by a click.
+  const [agentInferred, setAgentInferred] = useState(false)
+  const [importFocusPath, setImportFocusPath] = useState<string | null>(null)
+  // Land on the worktree the user touched last, once the imported list
+  // has reached this client.
+  useEffect(() => {
+    if (!importFocusPath) return
+    if (!worktrees.some((w) => w.path === importFocusPath)) return
+    setActiveWorktreeId(importFocusPath)
+    setImportFocusPath(null)
+  }, [importFocusPath, worktrees])
+  const onboardingVisible = mergedData.repoRoots.length === 0 || previewOnboarding
+  const workScanStarted = useRef(false)
+  useEffect(() => {
+    if (!onboardingVisible) {
+      workScanStarted.current = false
+      return
+    }
+    if (workScanStarted.current) return
+    workScanStarted.current = true
+    setWorkScanned(false)
+    const scanStartedAt = Date.now()
+    backend
+      .scanExistingWork()
+      .then((work) => {
+        setExistingWork(work)
+        setImportSelection(new Set(defaultSelectedRepoRoots(work.repos, work.scannedAt)))
+        if (work.suggestedAgent && (work.mayPreselectAgent || previewOnboarding)) {
+          // Someone with a history of Claude or Codex sessions has already
+          // told us which agent they use. Chat is the interface we steer
+          // toward; the TUI stays one click away in the step itself.
+          // Only on a genuine first run: this screen also shows for an
+          // existing user with no repos left, whose settings are theirs.
+          // Preview mode must not rewrite the real settings just by opening.
+          if (!previewOnboarding) {
+            void backend.setDefaultAgent(work.suggestedAgent)
+            void backend.setDefaultClaudeTabType('json')
+          }
+          setAgentInferred(true)
+          setAgentChosen(true)
+        }
+      })
+      .catch(() => setExistingWork(null))
+      .finally(() => {
+        // The scan usually returns in well under a second. Hold the status
+        // row long enough to read, so it doesn't register as a flicker.
+        const remaining = 900 - (Date.now() - scanStartedAt)
+        window.setTimeout(() => setWorkScanned(true), Math.max(0, remaining))
+      })
+  }, [onboardingVisible, previewOnboarding, backend])
   const settings = useSettings()
   const { hasGithubToken: hasGithubPat, githubAuthSource, nameClaudeSessions, defaultAgent } = settings
   // Apply the persisted UI scale to the root html element so every
@@ -494,64 +588,51 @@ function DesktopApp(): JSX.Element {
   const nameAgentSessions = nameClaudeSessions
   const hasGithubToken = hasGithubPat || !!githubAuthSource
   const hotkeyOverrides = settings.hotkeys ?? undefined
-  // Onboarding parallelism quest — see QuestCard.tsx for the steps.
-  // Quest state lives in the main-process store; its value is seeded from
-  // config on boot so it's already correct on first render.
-  const { quest: questStep } = useOnboarding()
-  const questVisitedRef = useRef<Set<string>>(new Set())
+  // First-run tour (see FirstRunTour.tsx). Progress lives in the main
+  // store, which also decides every transition but the user's clicks; this
+  // client only places the popouts.
+  const { tour } = useOnboarding()
+  const tourHomePath = useMemo(
+    () =>
+      tour.step === 'home'
+        ? (worktrees.find((w) => w.isMain && w.repoRoot === tour.repoRoot)?.path ?? null)
+        : null,
+    [tour, worktrees]
+  )
+  // Shared by the tour popout and the center empty state (main keeps the
+  // tour's home workspace tab-less while popout 1 is up, so the center is
+  // what's showing) so both drive the same kickoff and tour transition.
+  const handleTourStart = useCallback(async () => {
+    const result = await backend.tourStartSomethingNew().catch(() => ({ ok: false as const }))
+    if (result.ok) setActiveWorktreeId(result.worktreePath)
+  }, [backend])
+  const handleTourDismiss = useCallback(() => void backend.tourDismiss().catch(() => {}), [backend])
 
   const configLoadError = useConfigLoadError()
 
   // Count of "real" worktrees the user has spawned — main repo doesn't count
-  // as an agent. Used by empty state + quest advancement.
+  // as an agent. Used by the empty state.
   const agentWorktreeCount = useMemo(
     () => worktrees.filter((w) => !w.isMain).length,
     [worktrees]
   )
 
-  const activeAnnouncement = useMemo(() => {
-    if (settings.announcementsMuted) return null
-    const dismissed = new Set(settings.dismissedAnnouncementIds)
-    const now = Date.now()
-    const eligible = announcements.items.filter((a) => {
-      if (dismissed.has(a.id)) return false
-      if (a.expiresAt) {
-        const exp = Date.parse(a.expiresAt)
-        if (Number.isFinite(exp) && exp < now) return false
-      }
-      return true
-    })
-    if (eligible.length === 0) return null
-    return eligible.reduce((best, cur) =>
-      Date.parse(cur.publishedAt) > Date.parse(best.publishedAt) ? cur : best
-    )
-  }, [announcements.items, settings.announcementsMuted, settings.dismissedAnnouncementIds])
+  const activeAnnouncement = useMemo(
+    () =>
+      pickActiveAnnouncement(announcements.items, {
+        muted: settings.announcementsMuted,
+        dismissedIds: settings.dismissedAnnouncementIds,
+        firstLaunchAt: settings.firstLaunchAt,
+        now: Date.now()
+      }),
+    [
+      announcements.items,
+      settings.announcementsMuted,
+      settings.dismissedAnnouncementIds,
+      settings.firstLaunchAt
+    ]
+  )
   // Track which worktrees already have hooks installed so we only prompt once
-
-const setQuestStep = useCallback((next: QuestStep) => {
-    backend.setOnboardingQuest(next).catch(() => {})
-  }, [])
-
-  // Advance the quest based on how many agent worktrees exist (main excluded).
-  useEffect(() => {
-    if (questStep === 'done' || questStep === 'finale') return
-    if (questStep === 'hidden' && agentWorktreeCount >= 1) {
-      setQuestStep(agentWorktreeCount >= 2 ? 'switch-between' : 'spawn-second')
-      return
-    }
-    if (questStep === 'spawn-second' && agentWorktreeCount >= 2) {
-      setQuestStep('switch-between')
-    }
-  }, [agentWorktreeCount, questStep, setQuestStep])
-
-  // Advance the quest when the user switches between two different worktrees
-  useEffect(() => {
-    if (questStep !== 'switch-between' || !activeWorktreeId) return
-    questVisitedRef.current.add(activeWorktreeId)
-    if (questVisitedRef.current.size >= 2) {
-      setQuestStep('finale')
-    }
-  }, [activeWorktreeId, questStep, setQuestStep])
 
   // Panes + repos + worktrees are all hydrated from the main-process store
   // before App mounts. The only thing we still need to do at mount is ask
@@ -610,9 +691,17 @@ const setQuestStep = useCallback((next: QuestStep) => {
     return cleanup
   }, [])
 
+  useEffect(() => backend.onNotchInsetChanged(setNotchInset), [])
+
   useEffect(() => {
     document.documentElement.dataset.fullscreen = isFullscreen ? 'true' : 'false'
   }, [isFullscreen])
+
+  // Mirrors the styles.css titlebar-lead overrides for the inline-styled
+  // single-screen top bars, which a root-attribute selector can't reach.
+  // Only macOS hides its controls in fullscreen; LinuxWindowControls stay.
+  const singleScreenLeadingPx =
+    WINDOW_CONTROLS === 'none' || (WINDOW_CONTROLS === 'mac' && isFullscreen) ? 0 : TITLE_LEADING_PX
 
   // Open Keyboard Shortcuts from the menu
   useEffect(() => {
@@ -698,12 +787,6 @@ const setQuestStep = useCallback((next: QuestStep) => {
   const activeRepoConfig: RepoConfig | null = activeRepoRoot
     ? repoConfigs[activeRepoRoot] ?? null
     : null
-
-  // After a local merge, kick the poller so the merged flag and PR state
-  // propagate to the UI without waiting for the 5-min interval.
-  const refreshMergedStatus = useCallback(() => {
-    void backend.refreshPRsAll()
-  }, [])
 
   // Ask main for a single-worktree PR refresh. Used by the activity observer
   // when a terminal enters the "waiting" state (likely just pushed).
@@ -798,8 +881,21 @@ const setQuestStep = useCallback((next: QuestStep) => {
   // finished deletion, a dismissed pending creation, a stale focus after
   // a refresh — route focus to a neighbor so the center pane doesn't
   // collapse into an empty region.
+  // Nothing selected yet is the same problem: a fresh install mounts with
+  // an empty list, so once the wizard adds projects (one or many), open the
+  // one the tour is about rather than leaving the center empty.
   useEffect(() => {
-    if (!activeWorktreeId) return
+    if (!activeWorktreeId) {
+      // `tour` is the active backend's slice; `worktrees` is merged.
+      const pick = pickInitialWorktree({
+        tourStep: tour.step,
+        tourHomePath,
+        worktreePaths: worktrees.map((w) => w.path),
+        tourBackendHasRows: worktrees.some((w) => fleetData.pathBackendId[w.path] === activeBackendId)
+      })
+      if (pick) setActiveWorktreeId(pick)
+      return
+    }
     if (isPendingId(activeWorktreeId)) {
       if (pendingWorktrees.some((p) => p.id === activeWorktreeId)) return
     } else {
@@ -807,7 +903,7 @@ const setQuestStep = useCallback((next: QuestStep) => {
       if (pendingDeletions.some((d) => d.path === activeWorktreeId)) return
     }
     setActiveWorktreeId(worktrees[0]?.path ?? null)
-  }, [activeWorktreeId, worktrees, pendingWorktrees, pendingDeletions])
+  }, [activeWorktreeId, worktrees, pendingWorktrees, pendingDeletions, tourHomePath, tour.step, fleetData.pathBackendId, activeBackendId])
 
   const handleAcceptHooks = useCallback(() => {
     void backend.acceptHooks()
@@ -907,6 +1003,14 @@ const setQuestStep = useCallback((next: QuestStep) => {
     pathBackendId: fleetData.pathBackendId
   })
 
+  const { goBack, goForward } = useTabHistory({
+    activeWorktreeId: isPendingId(activeWorktreeId) ? null : activeWorktreeId,
+    focusedTabId,
+    panes,
+    setActiveWorktreeId,
+    selectTab: handleSelectTab
+  })
+
   // Hoisted out of the WorkspaceView JSX below. Every worktree stays mounted,
   // so an inline arrow here allocates N new callbacks on every App render and
   // defeats WorkspaceView's memo before it can compare anything else.
@@ -922,8 +1026,7 @@ const setQuestStep = useCallback((next: QuestStep) => {
           setShowNewWorktree(false)
           setShowActivity(false)
           setShowCleanup(false)
-          setShowCommandCenter(false)
-          setShowTaskList(false)
+          setGraphRepo(null)
         }
       )
     },
@@ -939,6 +1042,101 @@ const setQuestStep = useCallback((next: QuestStep) => {
   )
 
   const handleEndAliasEdit = useCallback(() => setEditingAliasPath(null), [])
+
+  // Sidebar inbox. Which view is showing is per-client; what's read and
+  // how each turn ended live in the inbox slice (main derives the turns).
+  const [sidebarView, setSidebarView] = useState<SidebarView>(() =>
+    localStorage.getItem('harness:sidebarView') === 'inbox' ? 'inbox' : 'projects'
+  )
+  useEffect(() => {
+    localStorage.setItem('harness:sidebarView', sidebarView)
+  }, [sidebarView])
+  const inboxModel = useMemo(() => buildInboxModelFromMerged(mergedData), [mergedData])
+  const handleOpenInboxItem = useCallback(
+    (item: InboxItem) => {
+      if (item.tabId && item.paneId) handleSidebarSelectTab(item.worktreePath, item.paneId, item.tabId)
+      else handleSidebarSelectWorktree(item.worktreePath)
+      if (item.prFingerprint) {
+        void backendFor(item.worktreePath).markInboxPrSeen(item.worktreePath, item.prFingerprint)
+      }
+    },
+    [handleSidebarSelectTab, handleSidebarSelectWorktree, backendFor]
+  )
+  const jumpToNextInboxItem = useCallback(() => {
+    const next = nextInboxItem(inboxModel, focusedTabId)
+    if (next) handleOpenInboxItem(next)
+    else if (inboxModel.needsYou.length > 0) showToast("You're on the only thing that needs you", undefined, 'inbox-jump')
+    else showToast('Nothing needs you right now', undefined, 'inbox-jump')
+  }, [inboxModel, focusedTabId, handleOpenInboxItem])
+  // Looking at a tab reads it. Only while this window has focus: a turn
+  // that finishes in a backgrounded window is exactly what the inbox is
+  // for. Re-runs when the focused tab's turn ends while you watch it.
+  // Known gap: keyboard focus inside an embedded browser tab
+  // (WebContentsView) makes document.hasFocus() false, so a turn that
+  // ends beside a focused browser split stays unread until the window
+  // next fires 'focus'. Don't drop the early return below — it's also
+  // what keeps this from calling an older remote that lacks the method.
+  const focusedTurnEndedAt = activeWorktreeId && focusedTabId
+    ? (mergedData.inboxTurns[focusedTabId]?.endedAt ?? 0)
+    : 0
+  const focusedSeenAt = focusedTabId ? (mergedData.inboxSeenAt[focusedTabId] ?? 0) : 0
+  useEffect(() => {
+    if (!activeWorktreeId || !focusedTabId) return
+    if (focusedTurnEndedAt <= focusedSeenAt) return
+    const mark = (): void => {
+      if (document.visibilityState !== 'visible' || !document.hasFocus()) return
+      void backendFor(activeWorktreeId).markInboxSeen(activeWorktreeId, focusedTabId)
+    }
+    mark()
+    window.addEventListener('focus', mark)
+    return () => window.removeEventListener('focus', mark)
+  }, [activeWorktreeId, focusedTabId, focusedTurnEndedAt, focusedSeenAt, backendFor])
+  // Opening a worktree by any route — sidebar, palette, PR badge, Cmd+N —
+  // reads its current PR event, same focus rule as tabs.
+  const activePrFingerprint = activeWorktreeId
+    ? (prEventFor(mergedData.prStatuses[activeWorktreeId], !!mergedData.mergedPaths[activeWorktreeId])
+        ?.fingerprint ?? null)
+    : null
+  const activePrSeen = activeWorktreeId ? mergedData.inboxPrSeen[activeWorktreeId] : undefined
+  useEffect(() => {
+    // undefined: unseeded, or a server without the inbox channel — skip.
+    if (!activeWorktreeId || !activePrFingerprint || activePrSeen === undefined || activePrSeen === activePrFingerprint) return
+    const mark = (): void => {
+      if (document.visibilityState !== 'visible' || !document.hasFocus()) return
+      void backendFor(activeWorktreeId).markInboxPrSeen(activeWorktreeId, activePrFingerprint)
+    }
+    mark()
+    window.addEventListener('focus', mark)
+    return () => window.removeEventListener('focus', mark)
+  }, [activeWorktreeId, activePrFingerprint, activePrSeen, backendFor])
+
+
+  const handleOpenSubscriptionGraph = useCallback(
+    (repoRoot?: string) => {
+      const repo =
+        repoRoot ?? (activeWorktreeId ? worktreeRepoByPath[activeWorktreeId] : undefined) ?? repoRoots[0]
+      if (!repo) return
+      setShowNewWorktree(false)
+      setShowActivity(false)
+      setShowCleanup(false)
+      setGraphRepo(repo)
+    },
+    [activeWorktreeId, worktreeRepoByPath, repoRoots]
+  )
+  const handleGraphFocusTab = useCallback(
+    (wtPath: string, tabId: string) => {
+      const tree = panes[wtPath]
+      const leaf = tree ? findLeafByTabId(tree, tabId) : null
+      if (leaf) handleSidebarSelectTab(wtPath, leaf.id, tabId)
+      else handleSidebarSelectWorktree(wtPath)
+    },
+    [panes, handleSidebarSelectTab, handleSidebarSelectWorktree]
+  )
+  const handleCloseSubscriptionGraph = useCallback(() => setGraphRepo(null), [])
+  // Any other full-content view replaces the graph.
+  useEffect(() => {
+    if (showNewWorktree || showActivity || showCleanup) setGraphRepo(null)
+  }, [showNewWorktree, showActivity, showCleanup])
 
   // Hoisted for RightColumn's memo, so the sidebar's optimistic highlight
   // render doesn't re-render the whole right column with unchanged data.
@@ -977,8 +1175,7 @@ const setQuestStep = useCallback((next: QuestStep) => {
   const workspaceVisible =
     !showNewWorktree &&
     !showActivity &&
-    !showCleanup &&
-    !showCommandCenter &&
+    !showCleanup && graphRepo === null &&
     reportIssueState === null &&
     !!activeWorktreeId &&
     !isPendingId(activeWorktreeId) &&
@@ -1014,25 +1211,26 @@ const setQuestStep = useCallback((next: QuestStep) => {
         setCloseTabConfirm(null)
         return
       }
-      const tab = (terminalTabs[worktreePath] || []).find((t) => t.id === tabId)
-      const status = statuses[tabId]
-      const agentBusy =
-        status === 'processing' || status === 'waiting' || status === 'needs-approval'
-      const shellBusy = !!shellActivity[tabId]?.active
-      if (tab && (agentBusy || shellBusy)) {
-        const reason = shellBusy
-          ? 'running a process'
-          : status === 'needs-approval'
-            ? 'waiting for your approval'
-            : status === 'waiting'
-              ? 'waiting for your input'
-              : 'still working'
+      // Fleet-wide reads: the sidebar can close a tab on any backend, and the
+      // active-backend maps would miss a remote tab and skip the guard.
+      const tab = (mergedData.tabsByWorktree[worktreePath] || []).find((t) => t.id === tabId)
+      const reason = closeTabConfirmReason(
+        mergedData.statuses[tabId],
+        mergedData.shellActivity[tabId]
+      )
+      if (tab && reason) {
         setCloseTabConfirm({ worktreePath, tabId, label: tab.label || 'This tab', reason })
         return
       }
       handleCloseTab(worktreePath, tabId)
     },
-    [terminalTabs, statuses, shellActivity, handleCloseTab, closeTabConfirm]
+    [
+      mergedData.tabsByWorktree,
+      mergedData.statuses,
+      mergedData.shellActivity,
+      handleCloseTab,
+      closeTabConfirm
+    ]
   )
   const confirmCloseTab = useCallback(() => {
     if (!closeTabConfirm) return
@@ -1040,18 +1238,25 @@ const setQuestStep = useCallback((next: QuestStep) => {
     setCloseTabConfirm(null)
   }, [closeTabConfirm, handleCloseTab])
   const cancelCloseTab = useCallback(() => setCloseTabConfirm(null), [])
+  // requestCloseTab changes identity on every status tick; the sidebar's
+  // memoized tab rows get a stable forwarder instead.
+  const requestCloseTabRef = useRef(requestCloseTab)
+  requestCloseTabRef.current = requestCloseTab
+  const handleSidebarCloseTab = useCallback(
+    (worktreePath: string, tabId: string) => requestCloseTabRef.current(worktreePath, tabId),
+    []
+  )
 
   // Sidebar-aware hotkey handlers + the resolved binding map for tooltips.
   // The hook also subscribes to keystrokes via useHotkeys internally.
   const { hotkeyActions, resolvedHotkeys } = useHotkeyHandlers({
     pathBackendId: fleetData.pathBackendId,
     worktrees,
+    listModel: worktreeListBase,
     repoRoots,
     unifiedRepos,
     prStatuses,
     mergedPaths,
-    collapsedRepos,
-    setCollapsedRepos,
     setCollapsedGroups,
     isGroupCollapsed,
     activeWorktreeId,
@@ -1065,8 +1270,6 @@ const setQuestStep = useCallback((next: QuestStep) => {
     setRightColumnHidden,
     setSingleScreenMode,
     setShowNewWorktree,
-    setShowCommandCenter,
-    setShowTaskList,
     setShowCommandPalette,
     setCommandPaletteMode,
     setShowPerfMonitor,
@@ -1079,8 +1282,12 @@ const setQuestStep = useCallback((next: QuestStep) => {
     handleSelectTab,
     handleSplitPane,
     handleRefreshWorktrees,
+    // NewWorktreeScreen cycles repos on Cmd+[ / Cmd+].
+    historyBack: showNewWorktree ? undefined : goBack,
+    historyForward: showNewWorktree ? undefined : goForward,
     setShowSettings,
-    onStartAliasEdit: setEditingAliasPath
+    onStartAliasEdit: setEditingAliasPath,
+    onJumpToInbox: jumpToNextInboxItem
   })
 
   // File → Close Tab (Cmd+W). The accelerator lives on the menu item
@@ -1107,8 +1314,8 @@ const setQuestStep = useCallback((next: QuestStep) => {
     }
   }, [backend, hotkeyActions])
 
-  // Per-worktree aggregates come from the shared list model so the sidebar,
-  // command center and command palette can't disagree about a status.
+  // Per-worktree aggregates come from the shared list model so the sidebar
+  // and command palette can't disagree about a status.
   const worktreeStatuses = worktreeListModel.statusByPath
   const worktreePendingTools = worktreeListModel.pendingToolByPath
 
@@ -1163,24 +1370,6 @@ const setQuestStep = useCallback((next: QuestStep) => {
     </div>
   ) : null
 
-  const taskListOverlay = showTaskList ? (
-    <div className="fixed inset-0 z-50 flex">
-      <TaskListView
-        model={worktreeListModel}
-        pathBackendId={fleetData.pathBackendId}
-        activeWorktreeId={activeWorktreeId}
-        activeTabId={activeWorktreeId ? (activeTabId[activeWorktreeId] ?? null) : null}
-        unifiedRepos={unifiedRepos}
-        repoCount={repoRoots.length}
-        onToggleUnifiedRepos={() => setUnifiedRepos((v) => !v)}
-        onClose={() => setShowTaskList(false)}
-        onSelect={handleSidebarSelectWorktree}
-        onSelectTab={handleSidebarSelectTab}
-        onToggleGroup={toggleGroup}
-      />
-    </div>
-  ) : null
-
   const repoPickerOverlay = (
     <RemoteFilePicker
       isOpen={repoPickerOpen}
@@ -1228,7 +1417,12 @@ const setQuestStep = useCallback((next: QuestStep) => {
   if (repoRoots.length === 0 || previewOnboarding) {
     const step1Complete = themeChosen
     const step2Complete = agentChosen
+    const recordNewRepos = settings.lochRecordNewRepos
     const step3Complete = hooksConsent !== 'pending'
+    // An answered step shows the saved choice. Hooks answered before this
+    // question existed leave it null, which records nothing, so show it off.
+    const historyChecked =
+      recordNewRepos ?? (hooksConsent === 'pending' ? recordHistoryDraft : false)
     const activeStep: 1 | 2 | 3 | 4 = !step1Complete
       ? 1
       : !step2Complete
@@ -1236,6 +1430,34 @@ const setQuestStep = useCallback((next: QuestStep) => {
         : !step3Complete
           ? 3
           : 4
+    // "Found work" means something the import could actually add. In preview
+    // mode everything is usually already added, and the step still renders
+    // so the layout can be inspected.
+    const foundWork =
+      existingWork && existingWork.repos.some((r) => previewOnboarding || !r.alreadyAdded)
+        ? existingWork
+        : null
+    const showImportStep = !!foundWork
+    const shownAgent = agentInferred && previewOnboarding ? (existingWork?.suggestedAgent ?? defaultAgent) : defaultAgent
+    const chatIsDefault = settings.defaultClaudeTabType === 'json'
+    const handleImportWork = async (): Promise<void> => {
+      if (previewOnboarding) {
+        setPreviewOnboarding(false)
+        return
+      }
+      setImporting(true)
+      setImportError(null)
+      try {
+        const result = await backend.importExistingWork([...importSelection])
+        if (result.focusWorktreePath) setImportFocusPath(result.focusWorktreePath)
+      } catch (err) {
+        // Repos are registered one at a time, so a failure part-way can
+        // leave some already added; say so instead of failing silently.
+        setImportError(err instanceof Error ? err.message : String(err))
+      } finally {
+        setImporting(false)
+      }
+    }
     return (
       <HotkeysProvider bindings={resolvedHotkeys}>
       <div className="flex h-full flex-col">
@@ -1256,17 +1478,17 @@ const setQuestStep = useCallback((next: QuestStep) => {
           </div>
         )}
         <div className="flex-1 overflow-y-auto">
-          <div className="mx-auto max-w-xl w-full px-6 py-6">
+          <div className="mx-auto max-w-3xl w-full px-6 py-6">
+           <div className="mx-auto max-w-xl">
             <div className="text-center mb-6">
               <NessMark className="h-14 w-auto mx-auto mb-4 text-brand" />
               <h1 className="gradient-text text-3xl font-extrabold tracking-tight mb-2">Ness</h1>
               <p className="text-fg text-sm leading-relaxed max-w-md mx-auto">
-                Run many coding agents in parallel — one window, isolated git worktrees,
-                clear status on who needs you.
+                Run many coding agents in parallel
               </p>
             </div>
 
-            <div className="grid grid-cols-3 gap-2 mb-8">
+            <div className="grid grid-cols-3 gap-2 mb-2">
               <div className="rounded-lg border border-border bg-panel p-3">
                 <div className="h-14 mb-3 flex flex-col justify-center gap-1.5 bg-app/50 rounded border border-border px-2 py-1.5">
                   <div className="flex items-center gap-1.5">
@@ -1321,10 +1543,21 @@ const setQuestStep = useCallback((next: QuestStep) => {
                 <div className="text-[11px] text-dim leading-snug">Dots show who's waiting</div>
               </div>
             </div>
+            {/* Collapses once the scan settles; what it found is reported in
+                the last step, next to the list it applies to. */}
+            <div className="mb-8">
+              {!workScanned && (
+                <div className="rounded-lg border border-border bg-panel px-4 py-3 flex items-center gap-2.5 text-xs text-dim">
+                  <Loader2 className="icon-sm animate-spin shrink-0" />
+                  Looking for conversations and projects already on this machine…
+                </div>
+              )}
+            </div>
+           </div>
 
             <div className="space-y-3">
               <div
-                className={`rounded-xl border bg-panel p-4 transition-colors ${
+                className={`mx-auto max-w-xl rounded-xl border bg-panel p-4 transition-colors ${
                   activeStep === 1
                     ? 'border-accent/50 ring-1 ring-accent/25'
                     : 'border-border'
@@ -1381,7 +1614,7 @@ const setQuestStep = useCallback((next: QuestStep) => {
               </div>
 
               <div
-                className={`rounded-xl border bg-panel p-4 transition-colors ${
+                className={`mx-auto max-w-xl rounded-xl border bg-panel p-4 transition-colors ${
                   activeStep === 2
                     ? 'border-accent/50 ring-1 ring-accent/25'
                     : 'border-border'
@@ -1400,45 +1633,86 @@ const setQuestStep = useCallback((next: QuestStep) => {
                     </div>
                   )}
                   <div className="flex-1 min-w-0">
-                    <div className="text-fg-bright text-sm font-medium">Choose your default agent</div>
-                    <div className="text-xs text-dim mt-0.5">This is what new tabs will spawn. You can change it later in Settings.</div>
-                  </div>
-                </div>
-                <div className="flex gap-2 ml-8">
-                  {AGENT_REGISTRY.map((agent) => (
-                    <button
-                      key={agent.kind}
-                      onClick={() => {
-                        backend.setDefaultAgent(agent.kind)
-                        setAgentChosen(true)
-                      }}
-                      className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors cursor-pointer ${
-                        defaultAgent === agent.kind && agentChosen
-                          ? 'bg-surface text-fg-bright border border-fg'
-                          : 'bg-panel border border-border text-dim hover:text-fg hover:border-border-strong'
-                      }`}
-                    >
-                      <AgentIcon kind={agent.kind} className="icon-sm" />
-                      {agent.displayName}
-                    </button>
-                  ))}
-                </div>
-                {agentChosen && defaultAgent === 'claude' && (
-                  <div className="ml-8 mt-4 pl-4 border-l-2 border-border">
-                    <div className="text-xs text-dim mb-2">
-                      Which interface should new Claude tabs use?
+                    <div className="text-fg-bright text-sm font-medium">
+                      {agentInferred && agentChosen
+                        ? `You use ${getAgentInfo(shownAgent).displayName}`
+                        : 'Choose your default agent'}
                     </div>
-                    <InterfaceToggle
-                      value={settings.defaultClaudeTabType}
-                      onChange={(value) => { void backend.setDefaultClaudeTabType(value) }}
-                      size="compact"
-                    />
+                    <div className="text-xs text-dim mt-0.5">
+                      {agentInferred && agentChosen
+                        ? 'Automatically detected from the conversations on this machine'
+                        : 'This is what new tabs will spawn. You can change it later in Settings.'}
+                    </div>
+                  </div>
+                  {agentInferred && agentChosen && (
+                    <button
+                      onClick={() => {
+                        setAgentInferred(false)
+                        setAgentChosen(false)
+                      }}
+                      className="text-xs text-accent hover:underline cursor-pointer shrink-0 mt-0.5"
+                    >
+                      Change
+                    </button>
+                  )}
+                </div>
+                {!(agentInferred && agentChosen) && (
+                  <div className="flex gap-2 ml-8">
+                    {AGENT_REGISTRY.map((agent) => (
+                      <button
+                        key={agent.kind}
+                        onClick={() => {
+                          backend.setDefaultAgent(agent.kind)
+                          // Chat is the default interface for any agent that
+                          // has one; the line below is the way back to the TUI.
+                          if (!agentChosen && existingWork?.mayPreselectAgent === true && !previewOnboarding && supportsChat(agent.kind)) {
+                            void backend.setDefaultClaudeTabType('json')
+                          }
+                          setAgentChosen(true)
+                        }}
+                        className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors cursor-pointer ${
+                          defaultAgent === agent.kind && agentChosen
+                            ? 'bg-surface text-fg-bright border border-fg'
+                            : 'bg-panel border border-border text-dim hover:text-fg hover:border-border-strong'
+                        }`}
+                      >
+                        <AgentIcon kind={agent.kind} className="icon-sm" />
+                        {agent.displayName}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {agentChosen && supportsChat(shownAgent) && (
+                  <div className={`ml-8 text-xs text-dim leading-relaxed ${agentInferred ? '' : 'mt-3'}`}>
+                    {chatIsDefault ? (
+                      <>
+                        <span className="text-fg">Conversations open in Ness Chat</span>, with your full
+                        history. Same {getAgentInfo(shownAgent).displayName}, same config, same permissions.{' '}
+                        <button
+                          onClick={() => { void backend.setDefaultClaudeTabType('xterm') }}
+                          className="text-fg-bright hover:underline cursor-pointer whitespace-nowrap"
+                        >
+                          Prefer the terminal UI? Use the TUI instead
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <span className="text-fg">Conversations open in the terminal UI</span>, exactly as you
+                        run it today.{' '}
+                        <button
+                          onClick={() => { void backend.setDefaultClaudeTabType('json') }}
+                          className="text-fg-bright hover:underline cursor-pointer whitespace-nowrap"
+                        >
+                          Switch to Ness Chat
+                        </button>
+                      </>
+                    )}
                   </div>
                 )}
               </div>
 
               <div
-                className={`rounded-xl border bg-panel p-4 transition-colors ${
+                className={`mx-auto max-w-xl rounded-xl border bg-panel p-4 transition-colors ${
                   activeStep === 3
                     ? 'border-accent/50 ring-1 ring-accent/25'
                     : 'border-border'
@@ -1457,7 +1731,7 @@ const setQuestStep = useCallback((next: QuestStep) => {
                     </div>
                   )}
                   <div className="flex-1 min-w-0">
-                    <div className="text-fg-bright text-sm font-medium">Install status hooks</div>
+                    <div className="text-fg-bright text-sm font-medium">Install hooks</div>
                     <div className="text-xs text-dim mt-0.5">
                       Adds a small hook at <code className="bg-app/50 px-1 rounded">~/.claude/settings.json</code> (and the Codex equivalent) so Ness can tell when an agent is{' '}
                       <span className="inline-flex items-center gap-1 whitespace-nowrap">
@@ -1471,13 +1745,44 @@ const setQuestStep = useCallback((next: QuestStep) => {
                       <span className="inline-flex items-center gap-1 whitespace-nowrap">
                         <span className="w-1.5 h-1.5 rounded-full bg-danger" />
                         <span className="text-fg">asking for approval</span>
-                      </span>. Only fires for sessions Ness launches — others are untouched.
+                      </span>. Only fires for sessions Ness launches. Others are untouched.
                     </div>
                   </div>
                 </div>
+                {historyOffered ? (
+                  <label
+                    className="flex items-start gap-2 ml-8 mb-3 cursor-pointer"
+                    title="Adds hooks to each new repo's worktrees (.claude/settings.local.json) and downloads loch if it isn't installed. Snapshots stay in ~/.loch; nothing is uploaded. Change it in Settings → Conversation blame."
+                  >
+                    <input
+                      type="checkbox"
+                      checked={historyChecked}
+                      onChange={(e) => {
+                        // Once the step is answered the box edits the setting
+                        // itself; before that it's a draft the button applies.
+                        if (hooksConsent === 'pending' && recordNewRepos === null) setRecordHistoryDraft(e.target.checked)
+                        else void backend.setLochRecordNewRepos(e.target.checked)
+                      }}
+                      className="mt-0.5 cursor-pointer icon-base shrink-0"
+                    />
+                    <div className="text-sm text-fg-bright">
+                      Keep track of which agent made every change.{' '}
+                      <span className="text-xs text-dim">Powered by loch</span>
+                    </div>
+                  </label>
+                ) : (
+                  <div className="text-xs text-dim ml-8 mb-3">
+                    Conversation history tracking isn&apos;t available on this platform yet.
+                  </div>
+                )}
                 <div className="flex gap-2 ml-8">
                   <button
-                    onClick={handleAcceptHooks}
+                    onClick={() => {
+                      handleAcceptHooks()
+                      if (historyOffered && recordNewRepos === null) {
+                        void backend.setLochRecordNewRepos(recordHistoryDraft)
+                      }
+                    }}
                     className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors cursor-pointer ${
                       hooksConsent === 'accepted'
                         ? 'bg-surface text-fg-bright border border-fg'
@@ -1489,7 +1794,10 @@ const setQuestStep = useCallback((next: QuestStep) => {
                     Install hooks
                   </button>
                   <button
-                    onClick={handleDeclineHooks}
+                    onClick={() => {
+                      handleDeclineHooks()
+                      if (historyOffered && recordNewRepos === null) void backend.setLochRecordNewRepos(false)
+                    }}
                     className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors cursor-pointer ${
                       hooksConsent === 'declined'
                         ? 'bg-surface text-fg-bright border border-fg'
@@ -1502,7 +1810,7 @@ const setQuestStep = useCallback((next: QuestStep) => {
               </div>
 
               <div
-                className={`rounded-xl border bg-panel p-4 transition-colors ${
+                className={`mx-auto transition-[max-width] duration-300 ${showImportStep && activeStep === 4 ? 'max-w-3xl' : 'max-w-xl'} rounded-xl border bg-panel p-4 ${
                   activeStep === 4
                     ? 'border-accent/50 ring-1 ring-accent/25'
                     : 'border-border'
@@ -1517,32 +1825,51 @@ const setQuestStep = useCallback((next: QuestStep) => {
                     4
                   </div>
                   <div className="flex-1 min-w-0">
-                    <div className="text-fg-bright text-sm font-medium">Open a git repository</div>
-                    <div className="text-xs text-dim mt-0.5">Ness creates worktrees inside a sibling folder — your original repo stays untouched.</div>
+                    <div className="text-fg-bright text-sm font-medium">
+                      {showImportStep ? 'Bring in your work' : 'Open a git repository'}
+                    </div>
+                    <div className="text-xs text-dim mt-0.5">
+                      {showImportStep
+                        ? 'We automatically detected your conversation history. Select projects to import your existing conversations. Nothing is moved or changed while importing.'
+                        : 'Ness creates worktrees inside a sibling folder — your original repo stays untouched.'}
+                    </div>
                   </div>
                 </div>
-                <div className="ml-8 flex items-center gap-3 flex-wrap">
-                  <button
-                    onClick={handleAddRepo}
-                    className="flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors cursor-pointer bg-fg-bright text-app hover:bg-fg border border-fg-bright"
-                  >
-                    <FolderOpen className="icon-base" />
-                    Open Repository
-                  </button>
-                  <span className="text-xs text-dim">
-                    or{' '}
+                {foundWork ? (
+                  <ImportWorkStep
+                    work={foundWork}
+                    selected={importSelection}
+                    onSelectedChange={setImportSelection}
+                    importing={importing}
+                    error={importError}
+                    onImport={() => { void handleImportWork() }}
+                    onAddManually={handleAddRepo}
+                    onNewProject={() => setShowNewProject(true)}
+                  />
+                ) : (
+                  <div className="ml-8 flex items-center gap-3 flex-wrap">
                     <button
-                      onClick={() => setShowNewProject(true)}
-                      className="text-fg-bright hover:underline cursor-pointer"
+                      onClick={handleAddRepo}
+                      className="flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors cursor-pointer bg-fg-bright text-app hover:bg-fg border border-fg-bright"
                     >
-                      start a new project
+                      <FolderOpen className="icon-base" />
+                      Open Repository
                     </button>
-                  </span>
-                </div>
+                    <span className="text-xs text-dim">
+                      or{' '}
+                      <button
+                        onClick={() => setShowNewProject(true)}
+                        className="text-fg-bright hover:underline cursor-pointer"
+                      >
+                        start a new project
+                      </button>
+                    </span>
+                  </div>
+                )}
               </div>
             </div>
 
-            <div className="mt-6 pt-5 border-t border-border/60 text-center">
+            <div className="mx-auto max-w-xl mt-6 pt-5 border-t border-border/60 text-center">
               <button
                 onClick={() => setShowGuide(true)}
                 className="text-xs text-accent hover:underline cursor-pointer"
@@ -1555,7 +1882,6 @@ const setQuestStep = useCallback((next: QuestStep) => {
       </div>
       {settingsOverlay}
       {myWeekOverlay}
-      {taskListOverlay}
       {repoPickerOverlay}
       {repoAddPromptOverlay}
       </HotkeysProvider>
@@ -1577,7 +1903,7 @@ const setQuestStep = useCallback((next: QuestStep) => {
       return !!tree && getLeaves(tree).some((l) => l.tabs.length > 0)
     })()
   const inContentOverlay =
-    showNewWorktree || showActivity || showCleanup || showCommandCenter || reportIssueState !== null
+    showNewWorktree || showActivity || showCleanup || graphRepo !== null || reportIssueState !== null
   const activeIsPending =
     isPendingId(activeWorktreeId) && pendingWorktrees.some((p) => p.id === activeWorktreeId)
   const activeIsDeleting = !!activeWorktreeId && !!pendingDeletionByPath[activeWorktreeId]
@@ -1593,6 +1919,13 @@ const setQuestStep = useCallback((next: QuestStep) => {
     <HotkeysProvider bindings={resolvedHotkeys}>
     <div className="flex h-full flex-col">
       <MonacoWorkerFailedBanner />
+      {historyTrackingRepo && (
+        <HistoryTrackingExplainer
+          repoRoot={historyTrackingRepo}
+          backendId={mergedData.repoBackendId[historyTrackingRepo] ?? null}
+          onClose={() => setHistoryTrackingRepo(null)}
+        />
+      )}
       {resizeToast && (
         <div className="pointer-events-none fixed top-12 left-1/2 -translate-x-1/2 z-[60]">
           <div className="rounded-md border border-border-strong bg-panel/95 px-3 py-1.5 text-sm text-fg-bright shadow-lg backdrop-blur">
@@ -1760,11 +2093,15 @@ const setQuestStep = useCallback((next: QuestStep) => {
             snoozeDefaultDays={settings.snoozeDefaultDays}
             prLoading={prLoading}
             onOpenAssignedPR={handleOpenAssignedPR}
+            historyPromptRepos={historyPromptRepos}
+            onOpenHistoryTracking={setHistoryTrackingRepo}
+            onDismissHistoryPrompt={dismissHistoryPrompt}
             agentCount={agentWorktreeCount}
             onSelectWorktree={handleSidebarSelectWorktree}
             pathBackendId={fleetData.pathBackendId}
             originByPath={originByPath}
             onSelectTab={handleSidebarSelectTab}
+            onCloseTab={handleSidebarCloseTab}
             onDismissPendingWorktree={handleDismissPendingWorktree}
             onNewWorktree={(repoRoot) => {
               setNewWorktreeRepo(repoRoot)
@@ -1781,25 +2118,24 @@ const setQuestStep = useCallback((next: QuestStep) => {
             onOpenAddBackend={() => setShowAddBackend(true)}
             onOpenHotkeyCheatsheet={() => setShowHotkeyCheatsheet(true)}
             onOpenActivity={() => setShowActivity(true)}
+            onOpenSubscriptionGraph={handleOpenSubscriptionGraph}
             onOpenCleanup={() => setShowCleanup(true)}
-            onOpenTaskList={() => setShowTaskList(true)}
-            onOpenCommandCenter={() => {
-              setShowNewWorktree(false)
-              setShowActivity(false)
-              setShowCleanup(false)
-              setShowCommandCenter(true)
-            }}
             onOpenNewProject={() => setShowNewProject(true)}
             onOpenMyWeek={() => setShowMyWeek(true)}
             width={effectiveSidebarWidth}
             onToggleGroup={toggleGroup}
-            onToggleRepo={toggleRepo}
+            onTogglePinnedOpen={togglePinnedOpen}
+            onToggleProjects={toggleProjects}
             unifiedRepos={unifiedRepos}
             onToggleUnifiedRepos={() => setUnifiedRepos((v) => !v)}
             onCollapseSidebar={() => setSidebarVisible(false)}
             editingAliasPath={editingAliasPath}
             onStartAliasEdit={setEditingAliasPath}
             onEndAliasEdit={handleEndAliasEdit}
+            view={sidebarView}
+            onViewChange={setSidebarView}
+            inboxModel={inboxModel}
+            onOpenInboxItem={handleOpenInboxItem}
           /></div></div>
         )}
         {!singleScreenMode && !sidebarVisible && (
@@ -1811,15 +2147,9 @@ const setQuestStep = useCallback((next: QuestStep) => {
               setShowNewWorktree(true)
             }}
             onOpenCleanup={() => setShowCleanup(true)}
-            onOpenTaskList={() => setShowTaskList(true)}
-            onOpenCommandCenter={() => {
-              setShowNewWorktree(false)
-              setShowActivity(false)
-              setShowCleanup(false)
-              setShowCommandCenter(true)
-            }}
             onOpenNewProject={() => setShowNewProject(true)}
             onOpenActivity={() => setShowActivity(true)}
+            onOpenSubscriptionGraph={handleOpenSubscriptionGraph}
             onOpenMyWeek={() => setShowMyWeek(true)}
             onOpenHotkeyCheatsheet={() => setShowHotkeyCheatsheet(true)}
             onOpenSettings={() => setShowSettings(true)}
@@ -1846,7 +2176,7 @@ const setQuestStep = useCallback((next: QuestStep) => {
           const everOpened = openedWorktrees.has(mountKey)
           const isSelected = wt.path === activeWorktreeId && backendId === selectedBackendId
           if (!eagerMount && !everOpened && !isSelected) return null
-          const isVisible = !showNewWorktree && !showActivity && !showCleanup && !showCommandCenter && reportIssueState === null && isSelected && !pendingDeletionByPath[wt.path]
+          const isVisible = !showNewWorktree && !showActivity && !showCleanup && graphRepo === null && reportIssueState === null && isSelected && !pendingDeletionByPath[wt.path]
           return (
             <div
               key={`${backendId}\u0000${wt.path}`}
@@ -1886,7 +2216,7 @@ const setQuestStep = useCallback((next: QuestStep) => {
                   onSendToAgent={handleSendToAgent}
                   topBarLeadingPx={
                     singleScreenMode
-                      ? isFullscreen ? 0 : TITLE_LEADING_PX
+                      ? singleScreenLeadingPx
                       : sidebarVisible
                         ? 0
                         : effectiveSidebarWidth + 1
@@ -1896,7 +2226,7 @@ const setQuestStep = useCallback((next: QuestStep) => {
                     singleScreenMode || sidebarVisible ? 0 : 48
                   }
                   topBarTrailingExtendPx={
-                    !singleScreenMode && !showNewWorktree && !showActivity && !showCleanup && !showCommandCenter && reportIssueState === null
+                    !singleScreenMode && !showNewWorktree && !showActivity && !showCleanup && graphRepo === null && reportIssueState === null
                       ? rightColumnHidden
                         ? 48
                         : rightPanelWidth + 1
@@ -1959,25 +2289,22 @@ const setQuestStep = useCallback((next: QuestStep) => {
             />
           </div>
         )}
-        {showCommandCenter && (
-          <CommandCenter
-            model={worktreeListModel}
-            lastActive={lastActive}
-            tailLines={tailLines}
-            terminalTabs={terminalTabs}
-            unifiedRepos={unifiedRepos}
-            onToggleUnifiedRepos={() => setUnifiedRepos((v) => !v)}
-            onClose={() => setShowCommandCenter(false)}
-            onSelect={(path) => {
-              setShowCommandCenter(false)
-              setShowTaskList(false)
-              setShowNewWorktree(false)
-              setShowActivity(false)
-              setShowCleanup(false)
-              setActiveWorktreeId(path)
-            }}
-            onToggleGroup={toggleGroup}
-          />
+        {graphRepo !== null && (
+          <div className="flex-1 min-w-0 flex">
+            {/* The repo can be on any backend (the sidebar merges them all),
+                so the view reads the one that owns it, not the active one. */}
+            <BackendScope backendId={mergedData.repoBackendId[graphRepo] ?? null}>
+            <Suspense fallback={<div className="flex-1 bg-app" />}>
+              <SubscriptionGraphView
+                repoRoot={graphRepo}
+                onChangeRepo={setGraphRepo}
+                onClose={handleCloseSubscriptionGraph}
+                onFocusTab={handleGraphFocusTab}
+                onOpenWorktree={handleSidebarSelectWorktree}
+              />
+            </Suspense>
+            </BackendScope>
+          </div>
         )}
         {showCenterFallback && (
           <div className="flex-1 min-w-0 flex flex-col">
@@ -1985,7 +2312,7 @@ const setQuestStep = useCallback((next: QuestStep) => {
               className="drag-region h-10 shrink-0 border-b border-border bg-panel flex items-stretch relative z-10"
               style={{
                 paddingLeft: singleScreenMode
-                  ? isFullscreen ? undefined : TITLE_LEADING_PX
+                  ? singleScreenLeadingPx || undefined
                   : sidebarVisible
                     ? undefined
                     : effectiveSidebarWidth + 1,
@@ -1995,12 +2322,18 @@ const setQuestStep = useCallback((next: QuestStep) => {
             >
               {singleScreenMode && <AppTitleSegment />}
             </div>
-            <div className="flex-1 flex items-center justify-center text-dim">
-              {worktrees.length === 0 ? 'Create a worktree to get started' : 'Select a worktree to begin'}
+            <div className="flex-1 flex items-center justify-center">
+              <CenterEmptyState
+                mode={centerEmptyMode({ onboardingVisible, tourHomePath })}
+                newWorktreeBinding={resolvedHotkeys.newWorktree}
+                onTourStart={handleTourStart}
+                onSkipTour={handleTourDismiss}
+                onNewWorktree={() => setShowNewWorktree(true)}
+              />
             </div>
           </div>
         )}
-        {!showNewWorktree && !showActivity && !showCleanup && !showCommandCenter && reportIssueState === null && isPendingId(activeWorktreeId) && (() => {
+        {!showNewWorktree && !showActivity && !showCleanup && graphRepo === null && reportIssueState === null && isPendingId(activeWorktreeId) && (() => {
           const pending = pendingWorktrees.find((p) => p.id === activeWorktreeId)
           if (!pending) return null
           return (
@@ -2012,17 +2345,20 @@ const setQuestStep = useCallback((next: QuestStep) => {
             />
           )
         })()}
-        {!showNewWorktree && !showActivity && !showCleanup && !showCommandCenter && reportIssueState === null && activeWorktreeId && pendingDeletionByPath[activeWorktreeId] && (
+        {!showNewWorktree && !showActivity && !showCleanup && graphRepo === null && reportIssueState === null && activeWorktreeId && pendingDeletionByPath[activeWorktreeId] && (
           <DeletingWorktreeScreen
             deletion={pendingDeletionByPath[activeWorktreeId]}
             onDismiss={handleDismissPendingDeletion}
           />
         )}
-        <QuestCard
-          step={questStep}
-          onDismiss={() => setQuestStep('done')}
-          onFinish={() => setQuestStep('done')}
-        />
+        {!onboardingVisible && (
+          <FirstRunTour
+            tour={tour}
+            homePath={tourHomePath}
+            onStart={handleTourStart}
+            onDismiss={handleTourDismiss}
+          />
+        )}
         {/* Right panel — hidden on the new-worktree screen so the form gets the full width.
             Pushed down 40px so the workspace tab bar can extend across the top, full width.
             The 40px top spacers are deliberately NOT drag regions: the tab bar's trailing
@@ -2030,15 +2366,15 @@ const setQuestStep = useCallback((next: QuestStep) => {
             out. macOS app-region rects are union/diff'd in DOM order (last wins per pixel), so a
             `drag-region` here — rendered after the tab bar — would re-mark the tab pixels as
             draggable and swallow clicks on tabs that overflow above the right column. */}
-        {!singleScreenMode && !showNewWorktree && !showActivity && !showCleanup && !showCommandCenter && reportIssueState === null && !rightColumnHidden && (
+        {!singleScreenMode && !showNewWorktree && !showActivity && !showCleanup && graphRepo === null && reportIssueState === null && !rightColumnHidden && (
           <div className="shrink-0 flex flex-col"><div className="h-10 shrink-0" /><div className="flex-1 min-h-0 flex"><ResizeHandle onDelta={handleRightPanelResize} /></div></div>
         )}
-        {!singleScreenMode && !showNewWorktree && !showActivity && !showCleanup && !showCommandCenter && reportIssueState === null && !rightColumnHidden && (
+        {!singleScreenMode && !showNewWorktree && !showActivity && !showCleanup && graphRepo === null && reportIssueState === null && !rightColumnHidden && (
           <BackendScope backendId={selectedBackendId}><div className="shrink-0 flex flex-col"><div className="h-10 shrink-0" /><div className="flex-1 min-h-0 flex"><RightColumn
             width={rightPanelWidth}
             activeWorktreeId={activeWorktreeId}
             activeRepoRoot={activeRepoRoot}
-            focusedTabId={activeWorktreeId ? activeTabId[activeWorktreeId] ?? null : null}
+            focusedTabId={focusedTabId}
             worktrees={worktrees}
             prStatuses={prStatuses}
             prLoading={prLoading}
@@ -2046,8 +2382,6 @@ const setQuestStep = useCallback((next: QuestStep) => {
             activeRepoConfig={activeRepoConfig}
             onRefreshPRs={fetchAllPRStatuses}
             onOpenGithubSettings={handleOpenGithubSettings}
-            onMerged={refreshMergedStatus}
-            onRemoveWorktree={handleDeleteWorktree}
             onOpenDiff={handleOpenDiff}
             onOpenCommitFileDiff={handleOpenCommitFileDiff}
             onOpenFile={handleOpenFile}
@@ -2058,7 +2392,7 @@ const setQuestStep = useCallback((next: QuestStep) => {
             onBuildCustomTool={handleBuildCustomTool}
           /></div></div></BackendScope>
         )}
-        {!singleScreenMode && !showNewWorktree && !showActivity && !showCleanup && !showCommandCenter && reportIssueState === null && rightColumnHidden && (
+        {!singleScreenMode && !showNewWorktree && !showActivity && !showCleanup && graphRepo === null && reportIssueState === null && rightColumnHidden && (
           <div className="shrink-0 flex flex-col"><div className="h-10 shrink-0" /><div className="flex-1 min-h-0 flex"><CollapsedRightPanel
             worktreePath={activeWorktreeId}
             onExpand={() => setRightColumnHidden(false)}
@@ -2088,7 +2422,6 @@ const setQuestStep = useCallback((next: QuestStep) => {
     </div>
     {settingsOverlay}
     {myWeekOverlay}
-    {taskListOverlay}
     {repoPickerOverlay}
     {repoAddPromptOverlay}
     {showPerfMonitor && <PerfMonitorHUD onClose={() => setShowPerfMonitor(false)} />}
@@ -2098,7 +2431,7 @@ const setQuestStep = useCallback((next: QuestStep) => {
     <Toasts />
     {showCommandPalette && (
       <CommandPalette
-        worktrees={worktrees}
+        worktrees={paletteWorktrees}
         worktreeStatuses={worktreeStatuses}
         prStatuses={prStatuses}
         mergedPaths={mergedPaths}
@@ -2110,7 +2443,7 @@ const setQuestStep = useCallback((next: QuestStep) => {
           setShowNewWorktree(false)
           setShowActivity(false)
           setShowCleanup(false)
-          setShowCommandCenter(false)
+          setGraphRepo(null)
           setActiveWorktreeId(path)
         }}
         onAction={(action) => {

@@ -6,6 +6,7 @@ import { detectLanguage, highlightLine } from '../syntax'
 import { MonacoDiffEditor } from './MonacoDiffEditor'
 import { useSettings } from '../store'
 import { useBackend } from '../backend'
+import { useFileContentChange } from '../hooks/useFileContentChange'
 import { scaledEditorFontSize } from '../../shared/state/settings'
 
 interface DiffViewProps {
@@ -58,35 +59,49 @@ function FileDiffView({
   const editable = !staged && !branchDiff && !commitHash
   const dirty = editable && modifiedValue !== savedValue
 
+  const loadSides = useCallback(
+    (refresh: boolean): (() => void) | undefined => {
+      if (!filePath) return
+      let cancelled = false
+      const request = commitHash
+        ? backend.getCommitFileDiffSides(worktreePath, commitHash, filePath)
+        : backend.getFileDiffSides(
+            worktreePath,
+            filePath,
+            staged ?? false,
+            branchDiff ? 'branch' : 'working'
+          )
+      request.then((r) => {
+        if (cancelled) return
+        // Never clobber unsaved edits with an on-disk refresh.
+        if (refresh && valueRef.current !== savedRef.current) return
+        setSides(r)
+        setModifiedValue(r.modified)
+        setSavedValue(r.modified)
+        setLoading(false)
+      })
+      return () => {
+        cancelled = true
+      }
+    },
+    [worktreePath, filePath, staged, branchDiff, commitHash, backend]
+  )
+
   useEffect(() => {
-    let cancelled = false
     setLoading(true)
     setSides(null)
     setModifiedValue('')
     setSavedValue('')
     setSaveError(null)
     setWordWrap(false)
-    if (!filePath) return
-    const request = commitHash
-      ? backend.getCommitFileDiffSides(worktreePath, commitHash, filePath)
-      : backend.getFileDiffSides(
-          worktreePath,
-          filePath,
-          staged ?? false,
-          branchDiff ? 'branch' : 'working'
-        )
-    request
-      .then((r) => {
-        if (cancelled) return
-        setSides(r)
-        setModifiedValue(r.modified)
-        setSavedValue(r.modified)
-        setLoading(false)
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [worktreePath, filePath, staged, branchDiff, commitHash])
+    return loadSides(false)
+  }, [loadSides])
+
+  // Tabs stay mounted while hidden, so an agent editing this file would
+  // otherwise leave the diff stale. Commit diffs are immutable.
+  useFileContentChange(worktreePath, commitHash ? undefined : filePath, () => {
+    loadSides(true)
+  })
 
   const save = useCallback(async () => {
     if (!filePath || !editable) return

@@ -34,7 +34,7 @@ import type {
   JsonClaudePermissionMode,
   JsonClaudeSessionState
 } from '../shared/state/json-claude'
-import { parseAutomatedMessage } from '../shared/state/json-claude'
+import { parseUserTurn, resolveBackgroundAgentKey } from '../shared/state/json-claude'
 import { writeResultImage } from './json-claude-attachments'
 import type { ClaudeLaunchSettings } from './claude-launch'
 import { log } from './debug'
@@ -66,6 +66,13 @@ interface JsonClaudeInstance {
    *  whether the last emitted warning was over-threshold and the
    *  resetAt that was on the most recent dispatched warning. */
   lastRateLimitWarning: { overThreshold: boolean; resetAt?: number }
+  /** Spawned with --prompt-suggestions. Pause requests to a process
+   *  without it would only produce control_response errors. */
+  promptSuggestions: boolean
+  /** Last paused value sent via set_prompt_suggestions_paused. The CLI
+   *  starts un-paused, so undefined means false. Dedups the frame —
+   *  focus and tab switches fire far more often than the value flips. */
+  promptSuggestionsPaused?: boolean
 }
 
 interface PartialMessageState {
@@ -139,6 +146,17 @@ export interface JsonClaudeManagerOptions {
    *  source of truth as the xterm spawn path; see buildClaudeLaunchSettings
    *  in claude-launch.ts. */
   getLaunchSettings: (worktreePath: string, modelOverride?: string) => ClaudeLaunchSettings
+  /** settings.promptSuggestionsEnabled, read at spawn time. Opt-in for
+   *  now: the bundled CLI acknowledges set_prompt_suggestions_paused but
+   *  keeps generating, so with suggestions on, every chat (background
+   *  ones fed only by NotificationBus included) pays for one extra
+   *  generation per turn. Revisit the default once a bundled build honors
+   *  the pause; the visibility plumbing is already in place. */
+  getPromptSuggestionsEnabled: () => boolean
+  /** True when some client has this chat's composer on screen. Seeds the
+   *  pause state of a freshly spawned process; later changes arrive via
+   *  setPromptSuggestionsPaused. */
+  isComposerVisible: (sessionId: string) => boolean
 }
 
 /** Resolves the bundled @anthropic-ai/claude-code native binary by going
@@ -225,6 +243,11 @@ export interface ForkTranscriptParams {
   /** Cut the copy after the LAST jsonl line whose inner `message.id`
    *  matches. Omit to copy the whole transcript. */
   throughApiMessageId?: string
+  /** Read the source from this exact file instead of deriving it from
+   *  `sourceWorktreePath`. For transcripts another tool wrote (loch's
+   *  `ask` fork) under a cwd that may not exist anymore, where the probe-
+   *  resolved Claude home and encoding can't be trusted to find it. */
+  sourceTranscriptPath?: string
 }
 
 /** Copy a session's transcript into a new jsonl under a fresh session id,
@@ -256,7 +279,8 @@ export interface ForkTranscriptParams {
 export function forkTranscript(params: ForkTranscriptParams): ForkOutcome {
   const { sourceSessionId, sourceWorktreePath, destWorktreePath, throughApiMessageId } = params
   const newSessionId = randomUUID()
-  const sourcePath = transcriptPathFor(sourceSessionId, sourceWorktreePath)
+  const sourcePath =
+    params.sourceTranscriptPath ?? transcriptPathFor(sourceSessionId, sourceWorktreePath)
   if (!existsSync(sourcePath)) {
     return { ok: false, reason: 'source transcript missing' }
   }
@@ -446,6 +470,14 @@ export class JsonClaudeManager implements ChatProvider {
         continue
       }
       const type = parsed['type']
+      // When the line was written, not when we replay it — a turn's
+      // elapsed time is read off these, and stamping them all at parse
+      // time made every reloaded turn look instant.
+      const parsedTs =
+        typeof parsed['timestamp'] === 'string'
+          ? Date.parse(parsed['timestamp'] as string)
+          : NaN
+      const lineTs = Number.isFinite(parsedTs) ? parsedTs : Date.now()
       // The session jsonl contains the same user/assistant message
       // shapes the live stream emits, plus internal bookkeeping types
       // (queue-operation, attachment, ai-title, last-prompt) we ignore.
@@ -473,14 +505,12 @@ export class JsonClaudeManager implements ChatProvider {
           ) {
             continue
           }
-          const automated = parseAutomatedMessage(content)
+          const turn = parseUserTurn(content)
           seededEntries.push({
             kind: 'user',
-            text: automated ? automated.body : content,
-            timestamp: Date.now(),
+            ...turn,
+            timestamp: lineTs,
             entryId: `${sessionId}-seed-u-${counter++}`,
-            ...(automated ? { automation: automated.source } : {}),
-            ...(automated?.from ? { automationFrom: automated.from } : {}),
             ...(transcriptUuid ? { transcriptUuid } : {})
           })
         } else if (Array.isArray(content)) {
@@ -488,7 +518,7 @@ export class JsonClaudeManager implements ChatProvider {
             seededEntries.push({
               entryId: `${sessionId}-tr-${r.toolUseId}-${seededEntries.length}`,
               kind: 'tool_result',
-              timestamp: Date.now(),
+              timestamp: lineTs,
               ...(transcriptUuid ? { transcriptUuid } : {}),
               blocks: [
                 {
@@ -519,7 +549,7 @@ export class JsonClaudeManager implements ChatProvider {
         seededEntries.push({
           kind: 'assistant',
           blocks,
-          timestamp: Date.now(),
+          timestamp: lineTs,
           entryId: `${sessionId}-seed-a-${counter++}`,
           ...(transcriptUuid ? { transcriptUuid } : {}),
           ...(apiMessageId ? { apiMessageId } : {}),
@@ -541,14 +571,12 @@ export class JsonClaudeManager implements ChatProvider {
         if (attachment?.type !== 'queued_command') continue
         const prompt = attachment.prompt
         if (typeof prompt !== 'string' || prompt.length === 0) continue
-        const automated = parseAutomatedMessage(prompt)
+        const turn = parseUserTurn(prompt)
         seededEntries.push({
           kind: 'user',
-          text: automated ? automated.body : prompt,
-          timestamp: Date.now(),
+          ...turn,
+          timestamp: lineTs,
           entryId: `${sessionId}-seed-u-${counter++}`,
-          ...(automated ? { automation: automated.source } : {}),
-          ...(automated?.from ? { automationFrom: automated.from } : {}),
           ...(transcriptUuid ? { transcriptUuid } : {})
         })
       } else if (type === 'system' && parsed['subtype'] === 'compact_boundary') {
@@ -565,7 +593,7 @@ export class JsonClaudeManager implements ChatProvider {
           typeof meta?.postTokens === 'number' ? meta.postTokens : undefined
         seededEntries.push({
           kind: 'compact',
-          timestamp: Date.now(),
+          timestamp: lineTs,
           entryId: `${sessionId}-seed-c-${counter++}`,
           ...(transcriptUuid ? { transcriptUuid } : {}),
           ...(trigger ? { compactTrigger: trigger } : {}),
@@ -691,6 +719,14 @@ export class JsonClaudeManager implements ChatProvider {
     if (launchSettings.sessionName) {
       args.push('--name', launchSettings.sessionName)
     }
+    // Bundled binary only: it's pinned, so the flag is known to exist. A
+    // PATH claude (the diagnostic useSystemClaudeForJsonMode path) may
+    // predate it, and commander rejects unknown options by exiting, which
+    // would take the whole chat down to offer a nicety.
+    const promptSuggestions = !useSystemClaude && this.opts.getPromptSuggestionsEnabled()
+    if (promptSuggestions) {
+      args.push('--prompt-suggestions')
+    }
 
     log(
       'json-claude',
@@ -763,9 +799,13 @@ export class JsonClaudeManager implements ChatProvider {
       worktreePath,
       buf: '',
       partial: null,
-      lastRateLimitWarning: { overThreshold: false }
+      lastRateLimitWarning: { overThreshold: false },
+      promptSuggestions
     }
     this.instances.set(sessionId, instance)
+    // A tab woken in the background (restore, automated message) has no
+    // composer on screen, so it shouldn't spend a generation per turn.
+    this.setPromptSuggestionsPaused(sessionId, !this.opts.isComposerVisible(sessionId))
     log('json-claude', `create spawned sessionId=${sessionId} pid=${proc.pid ?? '?'} → running`)
     this.dispatchState(sessionId, 'running')
 
@@ -931,14 +971,12 @@ export class JsonClaudeManager implements ChatProvider {
     const hasImages = !!images && images.length > 0
     // The sentinel is for claude's benefit on the wire; the slice keeps the
     // stripped body plus a flag so the renderer can style the bubble.
-    const automated = parseAutomatedMessage(text)
+    const turn = parseUserTurn(text)
     this.appendEntry(inst, {
       kind: 'user',
-      text: automated ? automated.body : text,
+      ...turn,
       timestamp: Date.now(),
       entryId: extra.entryId,
-      ...(automated ? { automation: automated.source } : {}),
-      ...(automated?.from ? { automationFrom: automated.from } : {}),
       ...(extra.isQueued ? { isQueued: true } : {}),
       ...(hasImages
         ? {
@@ -1315,6 +1353,38 @@ export class JsonClaudeManager implements ChatProvider {
     }
   }
 
+  /** Pause or resume prompt suggestions via the control_request the CLI
+   *  documents for "a host whose composer is not on screen": while paused,
+   *  a turn end starts no suggestion generation, so background chats cost
+   *  nothing. No-op when the value hasn't changed or the process wasn't
+   *  spawned with --prompt-suggestions.
+   *
+   *  The CLI documents that a build where pausing isn't enabled yet
+   *  acknowledges the request and keeps generating; the bundled 2.1.327
+   *  is one. Sending it anyway costs a line on stdin and starts saving
+   *  as soon as a bundled build honors it. */
+  setPromptSuggestionsPaused(sessionId: string, paused: boolean): void {
+    const inst = this.instances.get(sessionId)
+    if (!inst || !inst.promptSuggestions) return
+    if ((inst.promptSuggestionsPaused ?? false) === paused) return
+    inst.promptSuggestionsPaused = paused
+    log('json-claude', `prompt suggestions paused=${paused} sessionId=${sessionId}`)
+    const frame = {
+      type: 'control_request',
+      request_id: `suggestions-paused-${randomUUID()}`,
+      request: { subtype: 'set_prompt_suggestions_paused', paused }
+    }
+    try {
+      inst.proc.stdin.write(JSON.stringify(frame) + '\n')
+    } catch (err) {
+      log(
+        'json-claude',
+        `set_prompt_suggestions_paused write failed sessionId=${sessionId}`,
+        err instanceof Error ? err.message : String(err)
+      )
+    }
+  }
+
   /** Spawn a one-shot `claude -p` probe to harvest the system/init event's
    *  slash_commands list. We need this because claude in stream-json input
    *  mode never emits init until a real user message arrives — so the
@@ -1555,9 +1625,27 @@ export class JsonClaudeManager implements ChatProvider {
     // actual work streams inline on this same stdout carrying
     // parent_tool_use_id, so nesting already works — only the card's
     // running/settled status needs wiring.
+    //
+    // What Claude Code 2.1.x actually emits (probed against the bundled
+    // binary):
+    //  - Background Bash gets the same pair, with task_type 'local_bash'
+    //    and tool_use_id = the Bash call, so it lands in backgroundAgents
+    //    too. Bash launched by a sub-agent carries owned_by_subagent.
+    //  - A SendMessage resume of a finished agent emits a fresh
+    //    task_started with the SAME task_id but tool_use_id = the
+    //    SendMessage call; its task_notification does likewise. The
+    //    reducer maps it back to the Agent call by task_id. The resumed
+    //    agent's inline activity still carries the original Agent id as
+    //    parent_tool_use_id.
+    //  - task_updated / task_progress / background_tasks_changed also
+    //    arrive; the pair above is enough, so they're ignored.
     if (type === 'system' && subtype === 'task_started') {
       const toolUseId = parsed['tool_use_id']
       const agentId = parsed['task_id']
+      log(
+        'json-claude',
+        `task_started sessionId=${instance.sessionId} tool_use_id=${String(toolUseId)} task_id=${String(agentId)} task_type=${String(parsed['task_type'])}`
+      )
       if (typeof toolUseId !== 'string' || typeof agentId !== 'string') return
       this.store.dispatch({
         type: 'jsonClaude/backgroundAgentLaunched',
@@ -1569,14 +1657,33 @@ export class JsonClaudeManager implements ChatProvider {
             typeof parsed['description'] === 'string'
               ? (parsed['description'] as string)
               : '',
+          ...(typeof parsed['task_type'] === 'string'
+            ? { taskType: parsed['task_type'] as string }
+            : {}),
           timestamp: Date.now()
         }
       })
       return
     }
     if (type === 'system' && subtype === 'task_notification') {
-      const toolUseId = parsed['tool_use_id']
-      if (typeof toolUseId !== 'string') return
+      const rawToolUseId = parsed['tool_use_id']
+      const agentId =
+        typeof parsed['task_id'] === 'string' ? (parsed['task_id'] as string) : undefined
+      log(
+        'json-claude',
+        `task_notification sessionId=${instance.sessionId} tool_use_id=${String(rawToolUseId)} task_id=${String(agentId)} status=${String(parsed['status'])}`
+      )
+      if (typeof rawToolUseId !== 'string') return
+      // A resume's notification names the SendMessage call; its report
+      // belongs on the Agent card, which is what the user is watching.
+      // Resolved here because toolResultAttached below needs the Agent
+      // id. The backgroundAgentSettled reducer resolves again so the
+      // event stays correct for any other dispatcher (tests, replay);
+      // after this pass that second resolve is a no-op, not dead code.
+      const session = this.store.getSnapshot().state.jsonClaude.sessions[instance.sessionId]
+      const toolUseId = session
+        ? resolveBackgroundAgentKey(session, rawToolUseId, agentId)
+        : rawToolUseId
       const failed = parsed['status'] !== 'completed'
       const rawUsage = parsed['usage'] as Record<string, unknown> | undefined
       const num = (v: unknown): number | undefined =>
@@ -1593,6 +1700,7 @@ export class JsonClaudeManager implements ChatProvider {
         payload: {
           sessionId: instance.sessionId,
           toolUseId,
+          ...(agentId ? { agentId } : {}),
           status: failed ? 'failed' : 'completed',
           timestamp: Date.now(),
           ...(usage ? { usage } : {})
@@ -1784,6 +1892,23 @@ export class JsonClaudeManager implements ChatProvider {
     }
     if (type === 'rate_limit_event') {
       this.maybeDispatchRateLimitWarning(instance, parsed)
+      return
+    }
+    if (type === 'prompt_suggestion') {
+      const suggestion =
+        typeof parsed['suggestion'] === 'string' ? parsed['suggestion'].trim() : ''
+      // Generated after `result`, so the user may have started another turn
+      // in the ~1s it takes; that turn already made this one stale.
+      const session = this.store.getSnapshot().state.jsonClaude.sessions[instance.sessionId]
+      log(
+        'json-claude',
+        `prompt_suggestion sessionId=${instance.sessionId} chars=${suggestion.length} busy=${session?.busy === true}`
+      )
+      if (!suggestion || !session || session.busy) return
+      this.store.dispatch({
+        type: 'jsonClaude/promptSuggestionChanged',
+        payload: { sessionId: instance.sessionId, suggestion }
+      })
       return
     }
     // Unknown types fall through silently — the SDK adds new envelope
@@ -2116,14 +2241,19 @@ export class JsonClaudeManager implements ChatProvider {
   ): void {
     this.store.dispatch({
       type: 'jsonClaude/sessionStateChanged',
-      payload: { sessionId, state, ...extra }
+      payload: {
+        sessionId,
+        state,
+        ...extra,
+        ...(state === 'exited' ? { timestamp: Date.now() } : {})
+      }
     })
   }
 
   private dispatchBusy(sessionId: string, busy: boolean): void {
     this.store.dispatch({
       type: 'jsonClaude/busyChanged',
-      payload: { sessionId, busy }
+      payload: busy ? { sessionId, busy, turnStartedAt: Date.now() } : { sessionId, busy }
     })
   }
 

@@ -557,6 +557,41 @@ describe('jsonClaudeReducer', () => {
     expect(state.sessions[SID].busy).toBe(true)
   })
 
+  it('busyChanged stores the turn start stamped on the payload', () => {
+    let state = seedSession(initialJsonClaude)
+    state = jsonClaudeReducer(state, {
+      type: 'jsonClaude/busyChanged',
+      payload: { sessionId: SID, busy: true, turnStartedAt: 1234 }
+    })
+    expect(state.sessions[SID].turnStartedAt).toBe(1234)
+    // Turn ending keeps the boundary; only the next start moves it.
+    state = jsonClaudeReducer(state, {
+      type: 'jsonClaude/busyChanged',
+      payload: { sessionId: SID, busy: false }
+    })
+    expect(state.sessions[SID].turnStartedAt).toBe(1234)
+  })
+
+  it('busyChanged records the boundary even when this client holds no entries', () => {
+    // A renderer starts from a stripped snapshot (entries: []) until the
+    // tab mounts; it must still land on the same boundary as main.
+    const state = jsonClaudeReducer(seedSession(initialJsonClaude), {
+      type: 'jsonClaude/busyChanged',
+      payload: { sessionId: SID, busy: true, turnStartedAt: 5000 }
+    })
+    expect(state.sessions[SID].entries).toEqual([])
+    expect(state.sessions[SID].turnStartedAt).toBe(5000)
+  })
+
+  it('busyChanged is a no-op when busy is unchanged', () => {
+    const state = seedSession(initialJsonClaude)
+    const next = jsonClaudeReducer(state, {
+      type: 'jsonClaude/busyChanged',
+      payload: { sessionId: SID, busy: state.sessions[SID].busy }
+    })
+    expect(next).toBe(state)
+  })
+
   it('sessionCleared drops session + any pending approvals from it', () => {
     let state = seedSession(initialJsonClaude)
     state = jsonClaudeReducer(state, {
@@ -1635,6 +1670,77 @@ describe('jsonClaudeReducer background agents', () => {
     expect(next).toBe(state)
   })
 
+  function settle(state: JsonClaudeState, toolUseId: string, timestamp: number): JsonClaudeState {
+    return jsonClaudeReducer(state, {
+      type: 'jsonClaude/backgroundAgentSettled',
+      payload: {
+        sessionId: SID,
+        toolUseId,
+        agentId: 'aece96b04cf6ba1c8',
+        status: 'completed',
+        timestamp,
+        usage: { toolUses: 3 }
+      }
+    })
+  }
+
+  function resume(state: JsonClaudeState): JsonClaudeState {
+    // What Claude Code emits on a SendMessage resume: same task_id, but
+    // tool_use_id is the SendMessage call's.
+    return jsonClaudeReducer(state, {
+      type: 'jsonClaude/backgroundAgentLaunched',
+      payload: {
+        sessionId: SID,
+        toolUseId: 'toolu_sendmessage',
+        agentId: 'aece96b04cf6ba1c8',
+        description: 'resumed',
+        taskType: 'local_agent',
+        timestamp: 3000
+      }
+    })
+  }
+
+  it('backgroundAgentLaunched for a resumed task flips the original record back to running', () => {
+    const next = resume(settle(launch(seedSession(initialJsonClaude)), TOOL_USE, 2000))
+    const agents = next.sessions[SID].backgroundAgents
+    expect(Object.keys(agents)).toEqual([TOOL_USE])
+    expect(agents[TOOL_USE].status).toBe('running')
+    expect(agents[TOOL_USE].startedAt).toBe(3000)
+    expect(agents[TOOL_USE].completedAt).toBeUndefined()
+    expect(agents[TOOL_USE].usage).toBeUndefined()
+    expect(agents[TOOL_USE].description).toBe('Source U of A financial deadlines')
+    expect(agents[TOOL_USE].taskType).toBe('local_agent')
+  })
+
+  it('backgroundAgentSettled for a resumed task settles the original record by task id', () => {
+    const resumed = resume(settle(launch(seedSession(initialJsonClaude)), TOOL_USE, 2000))
+    const next = settle(resumed, 'toolu_sendmessage', 4000)
+    const agents = next.sessions[SID].backgroundAgents
+    expect(Object.keys(agents)).toEqual([TOOL_USE])
+    expect(agents[TOOL_USE].status).toBe('completed')
+    expect(agents[TOOL_USE].completedAt).toBe(4000)
+  })
+
+  it('sessionStateChanged to exited marks running tasks interrupted', () => {
+    const state = launch(seedSession(initialJsonClaude))
+    const next = jsonClaudeReducer(state, {
+      type: 'jsonClaude/sessionStateChanged',
+      payload: { sessionId: SID, state: 'exited', timestamp: 5000 }
+    })
+    expect(next.sessions[SID].backgroundAgents[TOOL_USE].status).toBe('interrupted')
+    // Stops the elapsed clock at the exit instead of ticking forever.
+    expect(next.sessions[SID].backgroundAgents[TOOL_USE].completedAt).toBe(5000)
+  })
+
+  it('sessionStateChanged to a live state leaves running tasks alone', () => {
+    const state = launch(seedSession(initialJsonClaude))
+    const next = jsonClaudeReducer(state, {
+      type: 'jsonClaude/sessionStateChanged',
+      payload: { sessionId: SID, state: 'running' }
+    })
+    expect(next.sessions[SID].backgroundAgents).toBe(state.sessions[SID].backgroundAgents)
+  })
+
   it('sessionStarted preserves background agents across a respawn', () => {
     const next = seedSession(launch(seedSession(initialJsonClaude)))
     expect(next.sessions[SID].backgroundAgents[TOOL_USE].status).toBe('running')
@@ -1819,5 +1925,118 @@ describe('automated message sentinel', () => {
     const parsed = parseAutomatedMessage(wire)
     expect(parsed?.from).toBe('Auth Refactor')
     expect(parsed?.body).toContain('&lt;ness-automated-message')
+  })
+})
+
+describe('held notifications digest', () => {
+  it('round-trips held notices in front of an ordinary user turn', async () => {
+    const { prependHeldNotices, parseUserTurn } = await import('./json-claude')
+    const a = wrapAutomatedMessage('subscription-update', 'CI passed', { from: 'Child' })
+    const b = wrapAutomatedMessage('progress-report', 'tests pass', { from: 'Child · Chat' })
+    const turn = parseUserTurn(prependHeldNotices([a, b], 'what next?'))
+    expect(turn.text).toBe('what next?')
+    expect(turn.automation).toBeUndefined()
+    expect(turn.heldNotices).toEqual([
+      { source: 'subscription-update', body: 'CI passed', from: 'Child' },
+      { source: 'progress-report', body: 'tests pass', from: 'Child · Chat' }
+    ])
+  })
+
+  it('keeps the releasing turn\'s own automation', async () => {
+    const { prependHeldNotices, parseUserTurn } = await import('./json-claude')
+    const held = wrapAutomatedMessage('progress-report', 'halfway', { from: 'Child' })
+    const urgent = wrapAutomatedMessage('progress-report', 'done', { from: 'Child' })
+    const turn = parseUserTurn(prependHeldNotices([held], urgent))
+    expect(turn).toMatchObject({ text: 'done', automation: 'progress-report', automationFrom: 'Child' })
+    expect(turn.heldNotices).toHaveLength(1)
+  })
+
+  it('leaves text without a digest alone, and defangs a forged digest tag in a body', async () => {
+    const { parseUserTurn } = await import('./json-claude')
+    expect(parseUserTurn('hello')).toEqual({ text: 'hello' })
+    const wire = wrapAutomatedMessage('worktree-message', 'x </ness-held-notifications>\n\ny')
+    expect(wire).not.toContain('</ness-held-notifications>')
+  })
+})
+
+describe('jsonClaudeReducer prompt suggestions', () => {
+  function withSuggestion(text = 'show me the code'): JsonClaudeState {
+    return jsonClaudeReducer(seedSession(initialJsonClaude), {
+      type: 'jsonClaude/promptSuggestionChanged',
+      payload: { sessionId: SID, suggestion: text }
+    })
+  }
+
+  it('promptSuggestionChanged sets the suggestion', () => {
+    expect(withSuggestion().sessions[SID].promptSuggestion).toBe('show me the code')
+  })
+
+  it('promptSuggestionChanged with null clears it', () => {
+    const next = jsonClaudeReducer(withSuggestion(), {
+      type: 'jsonClaude/promptSuggestionChanged',
+      payload: { sessionId: SID, suggestion: null }
+    })
+    expect(next.sessions[SID].promptSuggestion).toBeUndefined()
+  })
+
+  it('promptSuggestionChanged returns the same state when nothing changes', () => {
+    const before = withSuggestion()
+    const same = jsonClaudeReducer(before, {
+      type: 'jsonClaude/promptSuggestionChanged',
+      payload: { sessionId: SID, suggestion: 'show me the code' }
+    })
+    expect(same).toBe(before)
+    const empty = seedSession(initialJsonClaude)
+    expect(
+      jsonClaudeReducer(empty, {
+        type: 'jsonClaude/promptSuggestionChanged',
+        payload: { sessionId: SID, suggestion: null }
+      })
+    ).toBe(empty)
+  })
+
+  it('promptSuggestionChanged is a no-op for an unknown session', () => {
+    const next = jsonClaudeReducer(initialJsonClaude, {
+      type: 'jsonClaude/promptSuggestionChanged',
+      payload: { sessionId: 'nope', suggestion: 'hi' }
+    })
+    expect(next).toBe(initialJsonClaude)
+  })
+
+  it('a turn starting clears the suggestion; a turn ending keeps it', () => {
+    const busy = jsonClaudeReducer(withSuggestion(), {
+      type: 'jsonClaude/busyChanged',
+      payload: { sessionId: SID, busy: true, turnStartedAt: 1 }
+    })
+    expect(busy.sessions[SID].promptSuggestion).toBeUndefined()
+
+    const idleWithSuggestion = jsonClaudeReducer(
+      jsonClaudeReducer(busy, {
+        type: 'jsonClaude/busyChanged',
+        payload: { sessionId: SID, busy: false }
+      }),
+      { type: 'jsonClaude/promptSuggestionChanged', payload: { sessionId: SID, suggestion: 'next' } }
+    )
+    expect(idleWithSuggestion.sessions[SID].promptSuggestion).toBe('next')
+  })
+
+  it('a respawn drops the suggestion', () => {
+    const next = seedSession(withSuggestion())
+    expect(next.sessions[SID].promptSuggestion).toBeUndefined()
+  })
+
+  it('a rewind drops the suggestion', () => {
+    const seeded = jsonClaudeReducer(withSuggestion(), {
+      type: 'jsonClaude/entryAppended',
+      payload: {
+        sessionId: SID,
+        entry: { entryId: 'u1', kind: 'user', text: 'hi', timestamp: 1 }
+      }
+    })
+    const next = jsonClaudeReducer(seeded, {
+      type: 'jsonClaude/entriesTruncated',
+      payload: { sessionId: SID, fromEntryId: 'u1' }
+    })
+    expect(next.sessions[SID].promptSuggestion).toBeUndefined()
   })
 })

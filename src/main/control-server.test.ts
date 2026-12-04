@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   startControlServer,
   getControlServerInfo,
@@ -10,6 +10,13 @@ import type { ChatTabInfo } from '../shared/agent-tabs'
 import type { ReviewComment } from '../shared/state/reviews'
 import type { CaptureResult } from './browser-manager-types'
 import { parseAutomatedMessage } from '../shared/state/json-claude'
+import { followedByCreatorNote } from './control-server'
+import { createNewProject } from './repo-create'
+import { resolveRepoPath } from './repo-resolve'
+import { execFileSync } from 'child_process'
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'fs'
+import { tmpdir } from 'os'
+import { join } from 'path'
 
 // Integration test for the local HTTP control server. Exercises the
 // `/aliases` endpoint end-to-end (POST + DELETE, both scoped and
@@ -134,6 +141,7 @@ const scope: CallerScope = {
 /** Mutable so a test can flip the setting off without restarting the server —
  * mirrors how the real dep re-reads config per request. */
 let conversationForkEnabled = true
+let agentReviewsEnabled = true
 let callerForkKind: 'claude' | 'codex' = 'claude'
 let prReviewPrompt = ''
 
@@ -143,15 +151,70 @@ const runPendingPR = vi.fn<
   >
 >(async () => ({ ok: false, error: 'not used in these tests' }))
 
+const subscriptions = {
+  subscribe: vi.fn<ControlServerDeps['subscriptions']['subscribe']>(() => ({
+    created: true,
+    mode: 'interrupt',
+    targetNotified: true
+  })),
+  unsubscribe: vi.fn<ControlServerDeps['subscriptions']['unsubscribe']>((_tab, target) =>
+    target === EXPLICIT_WORKTREE ? 'removed' : 'implicit'
+  ),
+  list: vi.fn<ControlServerDeps['subscriptions']['list']>(() => ({
+    following: [
+      {
+        subscriberPath: CALLER_WORKTREE,
+        subscriberTabId: CALLER_TERMINAL,
+        targetPath: EXPLICIT_WORKTREE,
+        kind: 'implicit',
+        reason: 'created-worktree',
+        mode: 'silent',
+        topics: ['pr', 'progress'],
+        needsMessaging: true,
+        since: 1
+      }
+    ],
+    followers: []
+  })),
+  reportProgress: vi.fn<ControlServerDeps['subscriptions']['reportProgress']>(() => ({
+    delivered: [{ worktreePath: EXPLICIT_WORKTREE, tabId: 'other-chat', delivery: 'held' }],
+    failed: []
+  })),
+  recordOrigin: vi.fn<ControlServerDeps['subscriptions']['recordOrigin']>()
+}
+
 const BROWSER_TAB = 'browser-tab-1'
 let browserEnabled = false
 let captureResult: CaptureResult | null = null
 /** Stands in for BrowserManager.getDom, which rejects when the tab can't be
  * evaluated (load failed, or the eval timed out). */
 let domResult: () => Promise<string | null> = async () => null
+let browserMode: 'view' | 'full' = 'full'
+const evalTab = vi.fn<ControlServerDeps['browser']['evalTab']>(async () => null)
+
+/** Mutable so the add_repo / create_project tests can register roots; reset
+ *  after each of those so the rest of the file still sees one repo. */
+let repoRoots = ['/repo']
+/** Thin stand-ins for addRepoAtPath / createAndRegisterProject: the real
+ *  resolver and creator against temp dirs, minus config persistence. */
+const addRepo: ControlServerDeps['addRepo'] = async (picked) => {
+  const resolution = await resolveRepoPath(picked)
+  if (resolution.kind !== 'ok') return resolution
+  if (!repoRoots.includes(resolution.root)) repoRoots.push(resolution.root)
+  return { kind: 'added', repoRoot: resolution.root }
+}
+const createProject = vi.fn<ControlServerDeps['createProject']>(async (opts) => {
+  const result = await createNewProject(opts)
+  if ('error' in result) return result
+  const root = realpathSync(result.path)
+  repoRoots.push(root)
+  return { path: root }
+})
 
 const deps: ControlServerDeps = {
-  getRepoRoots: () => ['/repo'],
+  getRepoRoots: () => repoRoots,
+  addRepo,
+  createProject,
   getWorktreeBase: () => 'remote',
   getPrReviewPrompt: () => prReviewPrompt,
   broadcast: () => {},
@@ -161,7 +224,7 @@ const deps: ControlServerDeps = {
     terminalId === CALLER_TERMINAL || terminalId === NO_TRANSCRIPT_TERMINAL ? scope : null,
   forkableConversationKind: (sessionId) => (sessionId === CALLER_TERMINAL ? callerForkKind : null),
   getConversationForkEnabled: () => conversationForkEnabled,
-  getBrowserPerms: () => ({ enabled: browserEnabled, mode: 'full' }),
+  getBrowserPerms: () => ({ enabled: browserEnabled, mode: browserMode }),
   getWorktreeStatus: () => ({ status: 'no-pr', statusLabel: 'Active' }),
   browser: {
     listTabsForWorktree: () => [],
@@ -171,6 +234,7 @@ const deps: ControlServerDeps = {
     screenshotTab: async () => captureResult,
     getTabDom: () => domResult(),
     getTabClickables: async () => null,
+    evalTab,
     navigateTab: () => {},
     backTab: () => {},
     forwardTab: () => {},
@@ -192,6 +256,7 @@ const deps: ControlServerDeps = {
   setAlias: (path, alias) => setAlias(path, alias),
   clearAlias: (path) => clearAlias(path),
   getAgentTabNamingEnabled: () => agentTabNamingEnabled,
+  getAgentReviewsEnabled: () => agentReviewsEnabled,
   renameTab: (path, tabId, label, source) => renameTab(path, tabId, label, source),
   messaging: {
     isEnabled: () => messagingEnabled,
@@ -204,10 +269,14 @@ const deps: ControlServerDeps = {
       }
       return { error: `no worktree matching "${query}"` }
     },
+    resolveChat: (query) =>
+      query.endsWith('#other-chat') ? { path: EXPLICIT_WORKTREE, tabId: 'other-chat' } : { error: `no Chat tab for "${query}"` },
     describe: (path) => (path === CALLER_WORKTREE ? 'Callers Tree' : 'Other Tree'),
     send: (path, message) => sendMessage(path, message),
     sendToTab: (path, tabId, message) => sendToTab(path, tabId, message)
   },
+  subscriptions,
+  getWorktreeDetail: async (path) => ({ worktreePath: path, branch: 'b' }),
   reviews,
   listChatTabs: (path) => tabsByWorktree[path] ?? [],
   renameBranch: (worktreePath, newBranch) => renameBranch(worktreePath, newBranch)
@@ -593,9 +662,33 @@ describe('control-server POST /worktrees kickoff wrapping', () => {
     expect(r.status).toBe(200)
     expect(parseAutomatedMessage(runPendingPR.mock.calls[0][0].initialPrompt)).toEqual({
       source: 'worktree-kickoff',
-      body: 'refactor the auth flow',
+      body: `refactor the auth flow\n\n${followedByCreatorNote('Callers Tree')}`,
       from: 'Callers Tree'
     })
+  })
+
+  it('records the creating Chat tab as the new worktree\'s origin', async () => {
+    subscriptions.recordOrigin.mockClear()
+    await call('POST', '/worktrees', { prNumber: 7, initialPrompt: 'go' })
+    expect(subscriptions.recordOrigin).toHaveBeenCalledWith(EXPLICIT_WORKTREE, {
+      worktreePath: CALLER_WORKTREE,
+      tabId: CALLER_TERMINAL
+    })
+  })
+
+  it('neither records an origin nor mentions followers when messaging is off', async () => {
+    runPendingPR.mockClear()
+    subscriptions.recordOrigin.mockClear()
+    messagingEnabled = false
+    try {
+      await call('POST', '/worktrees', { prNumber: 7, initialPrompt: 'refactor the auth flow' })
+      expect(parseAutomatedMessage(runPendingPR.mock.calls[0][0].initialPrompt)?.body).toBe(
+        'refactor the auth flow'
+      )
+      expect(subscriptions.recordOrigin).not.toHaveBeenCalled()
+    } finally {
+      messagingEnabled = true
+    }
   })
 
   it('leaves the configured PR-review default unwrapped', async () => {
@@ -704,7 +797,7 @@ describe('control-server /messages endpoint', () => {
     expect(r.json.error).toMatch(/was not sent/)
   })
 
-  it('refuses delivery when the experimental setting is off', async () => {
+  it('refuses delivery when the messaging setting is off', async () => {
     sendMessage.mockClear()
     messagingEnabled = false
     try {
@@ -758,6 +851,29 @@ describe('control-server /messages with a tab', () => {
       message: 'hi'
     })
     expect(wrong.status).toBe(404)
+    expect(sendToTab).not.toHaveBeenCalled()
+  })
+
+  it('accepts a chat mention token in either field', async () => {
+    for (const body of [
+      { tab: '@chat:repo/other#other-chat', message: 'hi' },
+      { worktree: 'chat:repo/other#other-chat', message: 'hi' }
+    ]) {
+      sendToTab.mockClear()
+      const r = await call('POST', '/messages', body)
+      expect(r.status).toBe(200)
+      expect(r.json).toMatchObject({ worktreePath: EXPLICIT_WORKTREE, tab: 'other-chat' })
+      expect(sendToTab.mock.calls[0].slice(0, 2)).toEqual([EXPLICIT_WORKTREE, 'other-chat'])
+    }
+    const bad = await call('POST', '/messages', { tab: 'chat:repo/other#gone', message: 'hi' })
+    expect(bad.status).toBe(404)
+    sendToTab.mockClear()
+    const conflict = await call('POST', '/messages', {
+      worktree: 'chat:repo/other#other-chat',
+      tab: AUTHOR_TAB,
+      message: 'hi'
+    })
+    expect(conflict.status).toBe(400)
     expect(sendToTab).not.toHaveBeenCalled()
   })
 
@@ -863,6 +979,19 @@ describe('control-server /reviews endpoints', () => {
     const refused = await call('POST', '/reviews/request', { context: 'fail please' })
     expect(refused.status).toBe(409)
     expect(refused.json.error).toMatch(/only a Chat tab/)
+  })
+
+  it('refuses request_review when agent reviews are off', async () => {
+    reviews.request.mockClear()
+    agentReviewsEnabled = false
+    try {
+      const r = await call('POST', '/reviews/request', { context: 'please check' })
+      expect(r.status).toBe(403)
+      expect(r.json.error).toMatch(/disabled in Ness settings/)
+      expect(reviews.request).not.toHaveBeenCalled()
+    } finally {
+      agentReviewsEnabled = true
+    }
   })
 
   it('submits a review and reports where it is going', async () => {
@@ -999,5 +1128,262 @@ describe('control-server /browser/dom endpoint', () => {
     const r = await get(`/browser/dom?tabId=${BROWSER_TAB}`)
     expect(r.status).toBe(500)
     expect(r.json.error).toMatch(/tab has no document loaded/)
+  })
+})
+
+describe('control-server /browser/eval endpoint', () => {
+  beforeAll(() => {
+    browserEnabled = true
+  })
+  afterAll(() => {
+    browserEnabled = false
+    browserMode = 'full'
+    evalTab.mockReset()
+  })
+
+  it('passes the expression and options through and returns the value', async () => {
+    evalTab.mockResolvedValueOnce({ ok: true, value: '1280' })
+    const r = await call('POST', '/browser/eval', {
+      tabId: BROWSER_TAB,
+      expression: 'document.documentElement.scrollWidth',
+      awaitPromise: false,
+      timeoutMs: 2000
+    })
+    expect(r.status).toBe(200)
+    expect(r.json).toEqual({ ok: true, value: '1280' })
+    expect(evalTab).toHaveBeenLastCalledWith(BROWSER_TAB, 'document.documentElement.scrollWidth', {
+      awaitPromise: false,
+      timeoutMs: 2000
+    })
+  })
+
+  it('returns a throw inside the page as a 200 result, not a server error', async () => {
+    evalTab.mockResolvedValueOnce({ ok: false, error: 'ReferenceError: nope is not defined' })
+    const r = await call('POST', '/browser/eval', { tabId: BROWSER_TAB, expression: 'nope' })
+    expect(r.status).toBe(200)
+    expect(r.json).toEqual({ ok: false, error: 'ReferenceError: nope is not defined' })
+  })
+
+  it('surfaces an unusable tab as a 500 with the reason', async () => {
+    evalTab.mockRejectedValueOnce(new Error('evalTab tab=t1 timed out after 5000ms'))
+    const r = await call('POST', '/browser/eval', { tabId: BROWSER_TAB, expression: '1' })
+    expect(r.status).toBe(500)
+    expect(r.json.error).toMatch(/timed out after 5000ms/)
+  })
+
+  it('requires an expression', async () => {
+    const r = await call('POST', '/browser/eval', { tabId: BROWSER_TAB, expression: '  ' })
+    expect(r.status).toBe(400)
+  })
+
+  it('refuses a tab the caller cannot see', async () => {
+    evalTab.mockClear()
+    const r = await call('POST', '/browser/eval', { tabId: 'someone-elses-tab', expression: '1' })
+    expect(r.status).toBe(403)
+    expect(evalTab).not.toHaveBeenCalled()
+  })
+
+  it('is unavailable when browser tools are View Only', async () => {
+    browserMode = 'view'
+    evalTab.mockClear()
+    const r = await call('POST', '/browser/eval', { tabId: BROWSER_TAB, expression: '1' })
+    browserMode = 'full'
+    expect(r.status).toBe(403)
+    expect(r.json.error).toMatch(/View Only/)
+    expect(evalTab).not.toHaveBeenCalled()
+  })
+})
+
+describe('control-server subscription endpoints', () => {
+  it('subscribes the caller tab to a resolved worktree', async () => {
+    subscriptions.subscribe.mockClear()
+    const r = await call('POST', '/subscriptions', {
+      worktree: 'Other Tree',
+      note: 'API',
+      mode: 'silent'
+    })
+    expect(r.status).toBe(200)
+    expect(r.json).toMatchObject({ worktreePath: EXPLICIT_WORKTREE, created: true })
+    expect(subscriptions.subscribe).toHaveBeenCalledWith(
+      { worktreePath: CALLER_WORKTREE, tabId: CALLER_TERMINAL },
+      EXPLICIT_WORKTREE,
+      { note: 'API', mode: 'silent' }
+    )
+  })
+
+  it('rejects a bad mode, your own worktree, and unknown targets', async () => {
+    expect((await call('POST', '/subscriptions', { worktree: 'Other Tree', mode: 'loud' })).status).toBe(400)
+    expect((await call('POST', '/subscriptions', { worktree: 'Callers Tree' })).status).toBe(400)
+    expect((await call('POST', '/subscriptions', { worktree: 'nope' })).status).toBe(404)
+  })
+
+  it('refuses to unsubscribe from an implicit subscription', async () => {
+    expect((await call('DELETE', '/subscriptions', { worktree: 'Other Tree' })).status).toBe(200)
+    subscriptions.unsubscribe.mockImplementationOnce(() => 'implicit')
+    const r = await call('DELETE', '/subscriptions', { worktree: 'Other Tree' })
+    expect(r.status).toBe(409)
+    expect(String(r.json.error)).toMatch(/implicit/)
+  })
+
+  it('lists following and followers with worktree names', async () => {
+    const r = await get('/subscriptions')
+    expect(r.status).toBe(200)
+    expect(r.json.following).toEqual([
+      {
+        worktree: 'Other Tree',
+        worktreePath: EXPLICIT_WORKTREE,
+        kind: 'implicit',
+        reason: 'created-worktree',
+        mode: 'silent',
+        since: 1
+      }
+    ])
+  })
+
+  it('fans a progress report out from the caller', async () => {
+    subscriptions.reportProgress.mockClear()
+    const r = await call('POST', '/progress', { message: 'halfway', urgent: true })
+    expect(r.status).toBe(200)
+    expect(subscriptions.reportProgress).toHaveBeenCalledWith(
+      { worktreePath: CALLER_WORKTREE, tabId: CALLER_TERMINAL },
+      'halfway',
+      true
+    )
+    expect((await call('POST', '/progress', { message: ' ' })).status).toBe(400)
+  })
+
+  it('is gated on worktree messaging', async () => {
+    messagingEnabled = false
+    try {
+      expect((await call('POST', '/progress', { message: 'x' })).status).toBe(403)
+      expect((await get('/subscriptions')).status).toBe(403)
+    } finally {
+      messagingEnabled = true
+    }
+  })
+
+  it('reports worktree status for a named worktree or the caller', async () => {
+    expect((await get('/worktree-status?worktree=Other%20Tree')).json.worktreePath).toBe(EXPLICIT_WORKTREE)
+    expect((await get('/worktree-status')).json.worktreePath).toBe(CALLER_WORKTREE)
+  })
+})
+
+describe('control-server POST /projects and POST /repos', () => {
+  let tmp: string
+  const savedEnv = { ...process.env }
+
+  beforeAll(() => {
+    // CI runners have no git identity; createNewProject commits.
+    process.env.GIT_AUTHOR_NAME = process.env.GIT_COMMITTER_NAME = 'Test'
+    process.env.GIT_AUTHOR_EMAIL = process.env.GIT_COMMITTER_EMAIL = 'test@example.com'
+  })
+  afterAll(() => {
+    process.env = savedEnv
+  })
+
+  beforeEach(() => {
+    tmp = realpathSync(mkdtempSync(join(tmpdir(), 'ness-cs-project-')))
+    createProject.mockClear()
+  })
+  afterEach(() => {
+    repoRoots = ['/repo']
+    rmSync(tmp, { recursive: true, force: true })
+  })
+
+  it('creates a committed repo, registers it, and create_worktree can fork from it', async () => {
+    const r = await call('POST', '/projects', { name: 'finance-app', parentDir: tmp })
+    expect(r.status).toBe(200)
+    const repoRoot = join(tmp, 'finance-app')
+    expect(r.json.repoRoot).toBe(repoRoot)
+    expect(repoRoots).toContain(repoRoot)
+    // UI defaults: README on, macOS .gitignore.
+    expect(createProject).toHaveBeenCalledWith({
+      parentDir: tmp,
+      name: 'finance-app',
+      includeReadme: true,
+      gitignorePreset: 'macos'
+    })
+    expect(existsSync(join(repoRoot, 'README.md'))).toBe(true)
+    const log = execFileSync('git', ['log', '--oneline'], { cwd: repoRoot, encoding: 'utf-8' })
+    expect(log).toContain('Initial commit')
+
+    // The follow-up the tool description points at: a fresh repo with no
+    // remote must still accept a worktree (base falls back to HEAD).
+    const wt = await call('POST', '/worktrees', { repoRoot, branchName: 'first-feature' })
+    expect(wt.status).toBe(200)
+    expect(wt.json.branch).toBe('first-feature')
+    expect(existsSync(join(String(wt.json.path), 'README.md'))).toBe(true)
+  })
+
+  it('passes includeReadme / gitignorePreset through', async () => {
+    const r = await call('POST', '/projects', {
+      name: 'py',
+      parentDir: tmp,
+      includeReadme: false,
+      gitignorePreset: 'python'
+    })
+    expect(r.status).toBe(200)
+    expect(existsSync(join(tmp, 'py', 'README.md'))).toBe(false)
+    expect(existsSync(join(tmp, 'py', '.gitignore'))).toBe(true)
+  })
+
+  it('returns 409 when the target directory already exists', async () => {
+    mkdirSync(join(tmp, 'taken'))
+    const r = await call('POST', '/projects', { name: 'taken', parentDir: tmp + '/' })
+    expect(r.status).toBe(409)
+    expect(r.json.error).toBe(`${join(tmp, 'taken')} already exists`)
+  })
+
+  it.each([
+    [{ name: '../escape', parentDir: '/tmp' }, /invalid characters/],
+    [{ name: '..', parentDir: '/tmp' }, /Invalid name/],
+    [{ name: '', parentDir: '/tmp' }, /Name is required/],
+    [{ name: 'ok' }, /parentDir is required/],
+    [{ name: 'ok', parentDir: 'relative/dir' }, /must be absolute/],
+    [{ name: 'ok', parentDir: '/definitely/not/a/real/dir' }, /does not exist/],
+    [{ name: 'ok', parentDir: '/tmp', gitignorePreset: 'rust' }, /gitignorePreset/],
+    [{ name: 'ok', parentDir: '/tmp', includeReadme: 'yes' }, /includeReadme/]
+  ])('rejects bad project input %j before touching disk', async (body, error) => {
+    const r = await call('POST', '/projects', body)
+    expect(r.status).toBe(400)
+    expect(r.json.error).toMatch(error)
+    expect(createProject).not.toHaveBeenCalled()
+  })
+
+  it('adds an existing repo, and reports alreadyOpen on a second add', async () => {
+    const repo = join(tmp, 'existing')
+    mkdirSync(repo)
+    execFileSync('git', ['init', '-q'], { cwd: repo })
+    const first = await call('POST', '/repos', { path: repo })
+    expect(first.status).toBe(200)
+    expect(first.json).toEqual({ repoRoot: repo, alreadyOpen: false })
+    const second = await call('POST', '/repos', { path: repo })
+    expect(second.json).toEqual({ repoRoot: repo, alreadyOpen: true })
+    expect(repoRoots.filter((r) => r === repo)).toHaveLength(1)
+  })
+
+  it('rejects a folder that is not a git repo without registering it', async () => {
+    const plain = join(tmp, 'plain')
+    mkdirSync(plain)
+    const r = await call('POST', '/repos', { path: plain })
+    expect(r.status).toBe(400)
+    expect(r.json.error).toMatch(/is not a git repository/)
+    expect(repoRoots).toEqual(['/repo'])
+  })
+
+  it('rejects a subfolder of a repo and names the root instead', async () => {
+    const repo = join(tmp, 'outer')
+    mkdirSync(join(repo, 'sub'), { recursive: true })
+    execFileSync('git', ['init', '-q'], { cwd: repo })
+    writeFileSync(join(repo, 'sub', 'f.txt'), 'x')
+    const r = await call('POST', '/repos', { path: join(repo, 'sub') })
+    expect(r.status).toBe(400)
+    expect(r.json.resolved).toBe(repo)
+    expect(repoRoots).toEqual(['/repo'])
+  })
+
+  it('requires an absolute path', async () => {
+    expect((await call('POST', '/repos', {})).json.error).toMatch(/path is required/)
+    expect((await call('POST', '/repos', { path: 'rel' })).json.error).toMatch(/absolute/)
   })
 })

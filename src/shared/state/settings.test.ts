@@ -29,7 +29,7 @@ describe('settingsReducer', () => {
   })
 
   it('themeLightChanged sets the light theme id', () => {
-    expect(initialSettings.themeLight).toBe('solarized-light')
+    expect(initialSettings.themeLight).toBe('light')
     const next = apply(initialSettings, {
       type: 'settings/themeLightChanged',
       payload: 'solarized-light'
@@ -199,6 +199,17 @@ describe('settingsReducer', () => {
     expect(on.harnessMcpEnabled).toBe(true)
   })
 
+  it('promptSuggestionsEnabledChanged toggles the flag', () => {
+    expect(initialSettings.promptSuggestionsEnabled).toBe(false)
+    const on = apply(initialSettings, {
+      type: 'settings/promptSuggestionsEnabledChanged',
+      payload: true
+    })
+    expect(on.promptSuggestionsEnabled).toBe(true)
+    const off = apply(on, { type: 'settings/promptSuggestionsEnabledChanged', payload: false })
+    expect(off.promptSuggestionsEnabled).toBe(false)
+  })
+
   it('nameClaudeSessionsChanged toggles flag', () => {
     const next = apply(initialSettings, {
       type: 'settings/nameClaudeSessionsChanged',
@@ -314,6 +325,20 @@ describe('settingsReducer', () => {
       payload: 'comfy'
     })
     expect(comfy.sidebarDensity).toBe('comfy')
+  })
+
+  it('sidebarProjectRowsChanged toggles between full and compact', () => {
+    expect(initialSettings.sidebarProjectRows).toBe('full')
+    const compact = settingsReducer(initialSettings, {
+      type: 'settings/sidebarProjectRowsChanged',
+      payload: 'compact'
+    })
+    expect(compact.sidebarProjectRows).toBe('compact')
+    const full = settingsReducer(compact, {
+      type: 'settings/sidebarProjectRowsChanged',
+      payload: 'full'
+    })
+    expect(full.sidebarProjectRows).toBe('full')
   })
 
   it('sidebarTabsExpansionChanged sets which rows list their tabs', () => {
@@ -564,7 +589,7 @@ describe('settingsReducer', () => {
   })
 
   it('conversationForkEnabledChanged toggles flag', () => {
-    expect(initialSettings.conversationForkEnabled).toBe(false)
+    expect(initialSettings.conversationForkEnabled).toBe(true)
     const on = apply(initialSettings, {
       type: 'settings/conversationForkEnabledChanged',
       payload: true
@@ -574,8 +599,8 @@ describe('settingsReducer', () => {
     expect(off.conversationForkEnabled).toBe(false)
   })
 
-  it('worktreeMessagingEnabledChanged toggles flag, defaulting off', () => {
-    expect(initialSettings.worktreeMessagingEnabled).toBe(false)
+  it('worktreeMessagingEnabledChanged toggles flag, defaulting on', () => {
+    expect(initialSettings.worktreeMessagingEnabled).toBe(true)
     const on = apply(initialSettings, {
       type: 'settings/worktreeMessagingEnabledChanged',
       payload: true
@@ -586,6 +611,42 @@ describe('settingsReducer', () => {
       payload: false
     })
     expect(off.worktreeMessagingEnabled).toBe(false)
+  })
+
+  it('lochBlameEnabledChanged toggles flag, defaulting ON', () => {
+    expect(initialSettings.lochBlameEnabled).toBe(true)
+    const off = apply(initialSettings, { type: 'settings/lochBlameEnabledChanged', payload: false })
+    expect(off.lochBlameEnabled).toBe(false)
+    const on = apply(off, { type: 'settings/lochBlameEnabledChanged', payload: true })
+    expect(on.lochBlameEnabled).toBe(true)
+  })
+
+  it('lochRecordingReposChanged replaces the opted-in repo list, defaulting empty', () => {
+    expect(initialSettings.lochRecordingRepos).toEqual([])
+    const on = apply(initialSettings, {
+      type: 'settings/lochRecordingReposChanged',
+      payload: ['/repo/a']
+    })
+    expect(on.lochRecordingRepos).toEqual(['/repo/a'])
+    const off = apply(on, { type: 'settings/lochRecordingReposChanged', payload: [] })
+    expect(off.lochRecordingRepos).toEqual([])
+  })
+
+  it('lochPromptDismissedReposChanged replaces the dismissed list, defaulting empty', () => {
+    expect(initialSettings.lochPromptDismissedRepos).toEqual([])
+    const next = apply(initialSettings, {
+      type: 'settings/lochPromptDismissedReposChanged',
+      payload: ['/repo/a']
+    })
+    expect(next.lochPromptDismissedRepos).toEqual(['/repo/a'])
+  })
+
+  it('lochRecordNewReposChanged sets the standing answer, defaulting to unanswered', () => {
+    expect(initialSettings.lochRecordNewRepos).toBeNull()
+    const yes = apply(initialSettings, { type: 'settings/lochRecordNewReposChanged', payload: true })
+    expect(yes.lochRecordNewRepos).toBe(true)
+    const no = apply(yes, { type: 'settings/lochRecordNewReposChanged', payload: false })
+    expect(no.lochRecordNewRepos).toBe(false)
   })
 
   it('agentTabNamingEnabledChanged toggles flag, defaulting ON', () => {
@@ -641,18 +702,18 @@ describe('settingsReducer', () => {
     expect(xterm.defaultClaudeTabType).toBe('xterm')
   })
 
-  it('autoApprovePermissionsChanged toggles the flag', () => {
-    expect(initialSettings.autoApprovePermissions).toBe(false)
-    const on = apply(initialSettings, {
-      type: 'settings/autoApprovePermissionsChanged',
-      payload: true
-    })
-    expect(on.autoApprovePermissions).toBe(true)
-    const off = apply(on, {
+  it('autoApprovePermissionsChanged toggles the flag, defaulting on', () => {
+    expect(initialSettings.autoApprovePermissions).toBe(true)
+    const off = apply(initialSettings, {
       type: 'settings/autoApprovePermissionsChanged',
       payload: false
     })
     expect(off.autoApprovePermissions).toBe(false)
+    const on = apply(off, {
+      type: 'settings/autoApprovePermissionsChanged',
+      payload: true
+    })
+    expect(on.autoApprovePermissions).toBe(true)
   })
 
   it('autoApproveSteerInstructionsChanged sets the steer text', () => {
@@ -683,6 +744,20 @@ describe('settingsReducer', () => {
       payload: 'compact'
     })
     expect(compact.jsonModeChatDensity).toBe('compact')
+  })
+
+  it('subagentsColumnDefaultChanged switches between expanded and collapsed', () => {
+    expect(initialSettings.subagentsColumnDefault).toBe('expanded')
+    const collapsed = apply(initialSettings, {
+      type: 'settings/subagentsColumnDefaultChanged',
+      payload: 'collapsed'
+    })
+    expect(collapsed.subagentsColumnDefault).toBe('collapsed')
+    const expanded = apply(collapsed, {
+      type: 'settings/subagentsColumnDefaultChanged',
+      payload: 'expanded'
+    })
+    expect(expanded.subagentsColumnDefault).toBe('expanded')
   })
 
   it('uiScaleChanged walks through every step', () => {
@@ -765,6 +840,34 @@ describe('settingsReducer', () => {
       payload: true
     })
     expect(on.autoScrollToBottom).toBe(true)
+  })
+
+  it('collapseFinishedTurnsChanged toggles turn collapsing', () => {
+    expect(initialSettings.collapseFinishedTurns).toBe(true)
+    const off = apply(initialSettings, {
+      type: 'settings/collapseFinishedTurnsChanged',
+      payload: false
+    })
+    expect(off.collapseFinishedTurns).toBe(false)
+    const on = apply(off, {
+      type: 'settings/collapseFinishedTurnsChanged',
+      payload: true
+    })
+    expect(on.collapseFinishedTurns).toBe(true)
+  })
+
+  it('jsonModeChatWidthChanged switches between reading and full width', () => {
+    expect(initialSettings.jsonModeChatWidth).toBe('full')
+    const reading = apply(initialSettings, {
+      type: 'settings/jsonModeChatWidthChanged',
+      payload: 'reading'
+    })
+    expect(reading.jsonModeChatWidth).toBe('reading')
+    const full = apply(reading, {
+      type: 'settings/jsonModeChatWidthChanged',
+      payload: 'full'
+    })
+    expect(full.jsonModeChatWidth).toBe('full')
   })
 
   it('jsonModeDefaultPermissionModeChanged sets the default and preserves other settings', () => {
@@ -922,6 +1025,16 @@ describe('settingsReducer', () => {
     ).toBe(auto)
   })
 
+  it('agentReviewsEnabledChanged toggles, defaulting off, and keeps identity on a no-op', () => {
+    expect(initialSettings.agentReviewsEnabled).toBe(false)
+    const on = apply(initialSettings, {
+      type: 'settings/agentReviewsEnabledChanged',
+      payload: true
+    })
+    expect(on.agentReviewsEnabled).toBe(true)
+    expect(apply(on, { type: 'settings/agentReviewsEnabledChanged', payload: true })).toBe(on)
+  })
+
   it('autoReviewOnGreenCiChanged toggles and keeps identity on a no-op', () => {
     expect(initialSettings.autoReviewOnGreenCi).toBe(false)
     const on = apply(initialSettings, {
@@ -978,9 +1091,17 @@ describe('settingsReducer', () => {
   it('bottomIconOrderChanged replaces the render order', () => {
     const reordered = apply(initialSettings, {
       type: 'settings/bottomIconOrderChanged',
-      payload: ['settings', 'commandCenter', 'newProject']
+      payload: ['settings', 'activity', 'newProject']
     })
-    expect(reordered.bottomIconOrder).toEqual(['settings', 'commandCenter', 'newProject'])
+    expect(reordered.bottomIconOrder).toEqual(['settings', 'activity', 'newProject'])
+  })
+
+  it('sidebarProjectOrderChanged replaces the project order', () => {
+    const next = apply(initialSettings, {
+      type: 'settings/sidebarProjectOrderChanged',
+      payload: ['/repos/b', 'repo:remote:github.com/org/a']
+    })
+    expect(next.sidebarProjectOrder).toEqual(['/repos/b', 'repo:remote:github.com/org/a'])
   })
 
   it('returns a new object reference (no mutation)', () => {

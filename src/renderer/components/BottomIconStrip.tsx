@@ -12,7 +12,6 @@ import {
   Check,
   ChevronUp,
   ChevronDown,
-  LayoutGrid,
   FilePlus,
   FolderOpen,
   BarChart3,
@@ -20,6 +19,7 @@ import {
   Keyboard,
   MessageSquareHeart,
   Moon,
+  Waypoints,
   Settings as SettingsIcon,
   type LucideIcon
 } from 'lucide-react'
@@ -36,10 +36,10 @@ import {
 } from '../../shared/state/settings'
 
 const LABELS: Record<BottomIconKey, string> = {
-  commandCenter: 'Command Center',
   newProject: 'New project',
   addRepo: 'Add repository',
   activity: 'Activity',
+  subscriptionGraph: 'Subscription graph',
   myWeek: 'My week',
   hotkeys: 'Keyboard shortcuts',
   reportIssue: 'Report an issue',
@@ -48,10 +48,10 @@ const LABELS: Record<BottomIconKey, string> = {
 }
 
 const MENU_ICONS: Record<BottomIconKey, LucideIcon> = {
-  commandCenter: LayoutGrid,
   newProject: FilePlus,
   addRepo: FolderOpen,
   activity: BarChart3,
+  subscriptionGraph: Waypoints,
   myWeek: CalendarDays,
   hotkeys: Keyboard,
   reportIssue: MessageSquareHeart,
@@ -61,10 +61,10 @@ const MENU_ICONS: Record<BottomIconKey, LucideIcon> = {
 
 export interface BottomIconStripProps {
   orientation: 'horizontal' | 'vertical'
-  onOpenCommandCenter: () => void
   onOpenNewProject: () => void
   onAddRepo: () => void
   onOpenActivity: () => void
+  onOpenSubscriptionGraph: () => void
   onOpenMyWeek: () => void
   onOpenHotkeyCheatsheet: () => void
   onOpenSettings: () => void
@@ -133,14 +133,14 @@ export function BottomIconStrip(props: BottomIconStripProps): JSX.Element {
 
   const handlerFor = (key: BottomIconKey): (() => void) | null => {
     switch (key) {
-      case 'commandCenter':
-        return props.onOpenCommandCenter
       case 'newProject':
         return props.onOpenNewProject
       case 'addRepo':
         return props.onAddRepo
       case 'activity':
         return props.onOpenActivity
+      case 'subscriptionGraph':
+        return props.onOpenSubscriptionGraph
       case 'myWeek':
         return props.onOpenMyWeek
       case 'hotkeys':
@@ -163,15 +163,13 @@ export function BottomIconStrip(props: BottomIconStripProps): JSX.Element {
     const Icon = MENU_ICONS[key]
     // PreventSleep is a self-contained component (owns its own popover).
     if (key === 'preventSleep') return <PreventSleepStatusIcon />
-    // Wire hotkey-action tooltips for the two icons that have hotkeys.
+    // Wire hotkey-action tooltips for the icons that have hotkeys.
     const action =
-      key === 'commandCenter'
-        ? ('toggleCommandCenter' as const)
-        : key === 'hotkeys'
-          ? ('hotkeyCheatsheet' as const)
-          : key === 'settings'
-            ? ('openSettings' as const)
-            : undefined
+      key === 'hotkeys'
+        ? ('hotkeyCheatsheet' as const)
+        : key === 'settings'
+          ? ('openSettings' as const)
+          : undefined
     return (
       <Tooltip label={label} side={tooltipSide} action={action}>
         <button

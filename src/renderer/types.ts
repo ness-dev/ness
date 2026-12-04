@@ -5,6 +5,7 @@ import type { Worktree, PendingWorktree, PendingDeletion, ForkSource } from '../
 export type { Worktree, PendingWorktree, PendingDeletion, ForkSource }
 
 import type { RepoConfig } from '../shared/state/repo-configs'
+import type { DiscoveredWork, ImportWorkResult } from '../shared/work-discovery'
 export type { RepoConfig }
 
 import type {
@@ -27,7 +28,10 @@ export type {
 }
 
 import type { ChatTabInfo } from '../shared/agent-tabs'
+import type { NotchInset } from '../shared/notch'
+import type { LochAskResult, LochBlameResult, LochRecordingResult } from '../shared/loch'
 export type { ChatTabInfo }
+export type { NotchInset }
 
 import type { ToolSpec, ToolRunResult } from '../shared/tools'
 export type { ToolSpec, ToolRunResult }
@@ -45,7 +49,8 @@ import type {
   AgentReviewDelivery,
   ReviewAgentChoice,
   PreventSleepMode,
-  SidebarTabsExpansion
+  SidebarTabsExpansion,
+  SidebarProjectRows
 } from '../shared/state/settings'
 export type { AgentReviewDelivery, ReviewAgentChoice, PreventSleepMode }
 
@@ -110,22 +115,6 @@ import type {
   PaneSplit
 } from '../shared/state/terminals'
 export type { AgentKind, PtyStatus, PendingTool, SplitDirection, TerminalTab, WorkspacePane, PaneNode, PaneLeaf, PaneSplit }
-
-export interface PersistedTab {
-  id: string
-  type: 'agent' | 'shell'
-  label: string
-  agentKind?: AgentKind
-  sessionId?: string
-}
-
-export interface PersistedPane {
-  id: string
-  tabs: PersistedTab[]
-  activeTabId: string
-}
-
-export type QuestStep = 'hidden' | 'spawn-second' | 'switch-between' | 'finale' | 'done'
 
 import type { UpdaterStatus } from '../shared/state/updater'
 export type { UpdaterStatus }
@@ -218,29 +207,6 @@ export interface MergePRResult {
   sha?: string
 }
 
-export interface MainWorktreeStatus {
-  path: string
-  currentBranch: string
-  baseBranch: string
-  isOnBase: boolean
-  isDirty: boolean
-  ready: boolean
-}
-
-export interface MergeConflictPreview {
-  hasConflict: boolean
-  files: string[]
-  unsupported?: boolean
-}
-
-export interface MergeLocalResult {
-  ok: true
-  strategy: MergeStrategy
-  mergedBranch: string
-  baseBranch: string
-  mainPath: string
-}
-
 export interface ElectronAPI {
   listWorktrees(repoRoot: string): Promise<Worktree[]>
   listBranches(repoRoot: string): Promise<string[]>
@@ -312,16 +278,6 @@ export interface ElectronAPI {
   listDir(path: string, opts?: { showHidden?: boolean }): Promise<FsEntry[]>
   resolveHome(): Promise<string>
 
-  getMainWorktreeStatus(repoRoot: string): Promise<MainWorktreeStatus>
-  prepareMainForMerge(repoRoot: string): Promise<MainWorktreeStatus>
-  previewMergeConflicts(repoRoot: string, sourceBranch: string, worktreePath?: string): Promise<MergeConflictPreview>
-  mergeWorktreeLocally(
-    repoRoot: string,
-    sourceBranch: string,
-    strategy: MergeStrategy,
-    worktreePath?: string
-  ): Promise<MergeLocalResult>
-
   refreshPRsAll(): Promise<boolean>
   refreshPRsAllIfStale(): Promise<boolean>
   refreshPRsOne(worktreePath: string): Promise<boolean>
@@ -358,6 +314,15 @@ export interface ElectronAPI {
   listAllFiles(worktreePath: string): Promise<string[]>
   listRecentCommitShas(worktreePath: string): Promise<string[]>
   readWorktreeFile(worktreePath: string, filePath: string): Promise<FileReadResult>
+  /** loch conversation blame for a file; `ok: false` with a quiet code when loch isn't set up. */
+  lochBlame(worktreePath: string, filePath: string): Promise<LochBlameResult>
+  /** Fork the conversation that wrote `line` and open it as a Chat tab here. */
+  lochAsk(
+    worktreePath: string,
+    filePath: string,
+    line: number,
+    opts?: { atTurn?: boolean }
+  ): Promise<LochAskResult>
   readWorktreeFileBinary(
     worktreePath: string,
     filePath: string
@@ -396,6 +361,7 @@ export interface ElectronAPI {
   setClaudeCommand(command: string): Promise<boolean>
   getDefaultClaudeCommand(): Promise<string>
   setHarnessMcpEnabled(enabled: boolean): Promise<boolean>
+  setPromptSuggestionsEnabled(enabled: boolean): Promise<boolean>
   setAutoApprovePermissions(enabled: boolean): Promise<boolean>
   setAutoApproveSteerInstructions(text: string): Promise<boolean>
   setClaudeTuiFullscreen(enabled: boolean): Promise<boolean>
@@ -409,14 +375,28 @@ export interface ElectronAPI {
   setBrowserToolsMode(mode: 'view' | 'full'): Promise<boolean>
   setConversationForkEnabled(enabled: boolean): Promise<boolean>
   setWorktreeMessagingEnabled(enabled: boolean): Promise<boolean>
+  setLochBlameEnabled(enabled: boolean): Promise<boolean>
+  /** The standing answer for repos added from now on: `true` turns loch
+   *  recording on for each as it's added. */
+  setLochRecordNewRepos(enabled: boolean): Promise<boolean>
+  /** Opt a repo in to (or out of) loch recording: installs or removes loch's
+   *  hooks in every worktree of it. */
+  setLochRecording(repoRoot: string, enabled: boolean): Promise<LochRecordingResult>
+  /** Close (or restore) a repo's sidebar "Install history tracking" prompt. */
+  setLochPromptDismissed(repoRoot: string, dismissed: boolean): Promise<boolean>
+  /** Look for the loch binary again; resolves to whether it was found. */
+  refreshLochAvailability(): Promise<boolean>
   setAgentTabNamingEnabled(enabled: boolean): Promise<boolean>
   setDefaultClaudeTabType(value: 'xterm' | 'json'): Promise<boolean>
   setChatPromotionDismissed(value: boolean): Promise<boolean>
   setJsonModeChatDensity(value: 'compact' | 'comfy'): Promise<boolean>
+  setJsonModeChatWidth(value: 'reading' | 'full'): Promise<boolean>
+  setSubagentsColumnDefault(value: 'expanded' | 'collapsed'): Promise<boolean>
   setUiScale(value: 'x-small' | 'small' | 'medium' | 'large' | 'x-large'): Promise<boolean>
   setNessieColor(value: string): Promise<boolean>
   setJsonModeSendOnEnter(enabled: boolean): Promise<boolean>
   setAutoScrollToBottom(enabled: boolean): Promise<boolean>
+  setCollapseFinishedTurns(enabled: boolean): Promise<boolean>
   setJsonModeDefaultPermissionMode(
     value: JsonClaudePermissionMode
   ): Promise<boolean>
@@ -424,6 +404,7 @@ export interface ElectronAPI {
   setAutoSleepMinutes(value: number): Promise<boolean>
   setPreventSleepMode(value: PreventSleepMode): Promise<boolean>
   setAgentReviewDelivery(value: AgentReviewDelivery): Promise<boolean>
+  setAgentReviewsEnabled(enabled: boolean): Promise<boolean>
   setAutoReviewOnGreenCi(enabled: boolean): Promise<boolean>
   setReviewAgent(value: ReviewAgentChoice): Promise<boolean>
   setReviewModel(value: string): Promise<boolean>
@@ -438,7 +419,9 @@ export interface ElectronAPI {
   refreshAssignedPRs(): Promise<boolean>
   grantPermission(rule: { toolName: string; ruleContent?: string }, grantedFrom?: string): Promise<boolean>
   revokePermission(id: string): Promise<boolean>
+  revokePermissions(ids: string[]): Promise<boolean>
   clearPermissions(): Promise<boolean>
+  forgetSetupCommand(repoRoot: string): Promise<boolean>
   setNewWorktreeAdvancedOpen(open: boolean): Promise<boolean>
   setStarterTasksDismissed(dismissed: boolean): Promise<boolean>
   setHarnessSystemPromptEnabled(enabled: boolean): Promise<boolean>
@@ -478,7 +461,15 @@ export interface ElectronAPI {
   setTerminalFontFamily(fontFamily: string): Promise<boolean>
   getDefaultTerminalFontFamily(): Promise<string>
   setTerminalFontSize(fontSize: number): Promise<boolean>
-  setOnboardingQuest(quest: QuestStep): Promise<boolean>
+  /** First-run tour, popout 1: open a kickoff Chat in the tour project's
+   *  main workspace. `ok: false` when the tour isn't on that step. */
+  tourStartSomethingNew(): Promise<
+    { ok: true; worktreePath: string; tabId: string } | { ok: false }
+  >
+  /** End the first-run tour (either popout's ✕, or popout 2's button). */
+  tourDismiss(): Promise<boolean>
+  scanExistingWork(): Promise<DiscoveredWork>
+  importExistingWork(repoRoots: string[]): Promise<ImportWorkResult>
   setWorktreeScripts(scripts: { setup: string; teardown: string }): Promise<boolean>
   setRepoConfig(repoRoot: string, next: Partial<RepoConfig>): Promise<RepoConfig | null>
   migrateRepoConfigFilename(repoRoot: string): Promise<boolean>
@@ -486,9 +477,12 @@ export interface ElectronAPI {
   setMergeStrategy(strategy: MergeStrategy): Promise<boolean>
   setSidebarDensity(density: SidebarDensity): Promise<boolean>
   setSidebarTabsExpansion(mode: SidebarTabsExpansion): Promise<boolean>
+  setSidebarProjectRows(mode: SidebarProjectRows): Promise<boolean>
   setSidebarDetails(prefs: SidebarDetailPrefsByMode): Promise<boolean>
   setHiddenBottomIcons(hidden: HiddenBottomIcons): Promise<boolean>
   setBottomIconOrder(order: BottomIconKey[]): Promise<boolean>
+  /** Section scope keys, top to bottom. Client-owned. */
+  setSidebarProjectOrder(order: string[]): Promise<boolean>
   setEditor(editorId: string): Promise<boolean>
   /** Set (or clear, with `null`) the per-repo editor override. */
   setRepoEditor(repoRoot: string, editorId: string | null): Promise<boolean>
@@ -497,6 +491,10 @@ export interface ElectronAPI {
   getAvailableEditors(): Promise<{ id: string; name: string }[]>
   snooze(path: string, wakeAt: number): Promise<boolean>
   unsnooze(path: string): Promise<boolean>
+  /** Mark a tab's latest turn read in the sidebar inbox. */
+  markInboxSeen(worktreePath: string, tabId: string): Promise<boolean>
+  /** Mark the worktree's current PR event (by fingerprint) seen. */
+  markInboxPrSeen(worktreePath: string, fingerprint: string): Promise<boolean>
   pinWorktree(path: string): Promise<boolean>
   unpinWorktree(path: string): Promise<boolean>
   setSnoozeDefaultDays(days: number): Promise<boolean>
@@ -504,6 +502,19 @@ export interface ElectronAPI {
    *  global `notifyChatOnCiFailure` setting again. */
   setCiNotifyOverride(path: string, enabled: boolean | null): Promise<boolean>
   setNotifyChatOnCiFailure(enabled: boolean): Promise<boolean>
+  /** Change how one Chat tab gets a followed worktree's routine updates.
+   *  Shadows an implicit follow with an explicit one. */
+  setSubscriptionMode(
+    worktreePath: string,
+    tabId: string,
+    targetPath: string,
+    mode: 'interrupt' | 'silent'
+  ): Promise<boolean>
+  /** Remove a Chat tab's explicit subscription. False for implicit ones. */
+  unsubscribeTab(worktreePath: string, tabId: string, targetPath: string): Promise<boolean>
+  /** Deliver a Chat tab's held notifications now, as one turn. */
+  deliverHeldNotices(worktreePath: string, tabId: string): Promise<boolean>
+  discardHeldNotices(worktreePath: string, tabId: string): Promise<boolean>
   /** Injects a "resolve this PR's conflicts" turn into the worktree's agent
    *  chat, waking a slept tab if needed. */
   requestMergeConflictFix(worktreePath: string): Promise<MergeConflictFixResult>
@@ -661,6 +672,10 @@ export interface ElectronAPI {
   onUiScaleDown(callback: () => void): () => void
   onUiScaleReset(callback: () => void): () => void
   onFullscreenChanged(callback: (isFullscreen: boolean) => void): () => void
+  /** Simple full screen on a notched display only; null otherwise. */
+  onNotchInsetChanged(callback: (inset: NotchInset | null) => void): () => void
+  onNavigateBack(callback: () => void): () => void
+  onNavigateForward(callback: () => void): () => void
 
   acceptHooks(): Promise<boolean>
   declineHooks(): Promise<boolean>
@@ -760,6 +775,9 @@ export interface ElectronAPI {
   openJsonClaudeAuthLoginTab(
     worktreePath: string
   ): Promise<{ ok: true; tabId: string } | { ok: false; error: string }>
+  /** Reports whether this client has the chat's composer on screen, so
+   *  main can pause prompt suggestions for chats nobody is looking at. */
+  setJsonClaudeComposerVisible(id: string, visible: boolean): Promise<boolean>
   setJsonClaudePermissionMode(
     id: string,
     mode: JsonClaudePermissionMode

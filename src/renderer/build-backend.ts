@@ -38,7 +38,7 @@ import type {
   LocalTransportHandle,
   StateEventListener
 } from '../shared/transport/transport'
-import type { ElectronAPI, AgentKind, ReviewCommentStatus, ReviewVerdict } from './types'
+import type { ElectronAPI, AgentKind, ReviewCommentStatus, ReviewVerdict, NotchInset } from './types'
 import type { RendererPerfSample } from '../shared/perf-types'
 import type { ForkSource } from '../shared/state/worktrees'
 import type { BrowserViewport } from '../shared/browser-viewport'
@@ -186,6 +186,10 @@ export function buildBackend(
       req('worktree:recentCommitShas', worktreePath),
     readWorktreeFile: (worktreePath: string, filePath: string) =>
       req('worktree:readFile', worktreePath, filePath),
+    lochBlame: (worktreePath: string, filePath: string) =>
+      req('loch:blame', worktreePath, filePath),
+    lochAsk: (worktreePath: string, filePath: string, line: number, opts?: { atTurn?: boolean }) =>
+      req('loch:ask', worktreePath, filePath, line, opts),
     readWorktreeFileBinary: (worktreePath: string, filePath: string) =>
       req('worktree:readFileBinary', worktreePath, filePath),
     writeWorktreeFile: (worktreePath: string, filePath: string, contents: string) =>
@@ -242,16 +246,6 @@ export function buildBackend(
       toHash: string,
       filePath: string
     ) => req('worktree:commitRangeFileDiffSides', worktreePath, fromHash, toHash, filePath),
-    getMainWorktreeStatus: (repoRoot: string) => req('worktree:mainStatus', repoRoot),
-    prepareMainForMerge: (repoRoot: string) => req('worktree:prepareMain', repoRoot),
-    previewMergeConflicts: (repoRoot: string, sourceBranch: string, worktreePath?: string) =>
-      req('worktree:previewMerge', repoRoot, sourceBranch, worktreePath),
-    mergeWorktreeLocally: (
-      repoRoot: string,
-      sourceBranch: string,
-      strategy: 'squash' | 'merge-commit' | 'fast-forward',
-      worktreePath?: string
-    ) => req('worktree:mergeLocal', repoRoot, sourceBranch, strategy, worktreePath),
 
     refreshPRsAll: () => req('prs:refreshAll'),
     refreshPRsAllIfStale: () => req('prs:refreshAllIfStale'),
@@ -290,6 +284,8 @@ export function buildBackend(
     setCodexEnvVars: (vars: Record<string, string>) => reqConfig('config:setCodexEnvVars', vars),
     setCursorEnvVars: (vars: Record<string, string>) => reqConfig('config:setCursorEnvVars', vars),
     setHarnessMcpEnabled: (enabled: boolean) => reqConfig('config:setHarnessMcpEnabled', enabled),
+    setPromptSuggestionsEnabled: (enabled: boolean) =>
+      reqConfig('config:setPromptSuggestionsEnabled', enabled),
     setAutoApprovePermissions: (enabled: boolean) =>
       reqConfig('config:setAutoApprovePermissions', enabled),
     setAutoApproveSteerInstructions: (text: string) =>
@@ -307,6 +303,13 @@ export function buildBackend(
       reqConfig('config:setConversationForkEnabled', enabled),
     setWorktreeMessagingEnabled: (enabled: boolean) =>
       reqConfig('config:setWorktreeMessagingEnabled', enabled),
+    setLochBlameEnabled: (enabled: boolean) => reqConfig('config:setLochBlameEnabled', enabled),
+    setLochRecordNewRepos: (enabled: boolean) => req('config:setLochRecordNewRepos', enabled),
+    setLochRecording: (repoRoot: string, enabled: boolean) =>
+      req('loch:setRecording', repoRoot, enabled),
+    setLochPromptDismissed: (repoRoot: string, dismissed: boolean) =>
+      req('loch:setPromptDismissed', repoRoot, dismissed),
+    refreshLochAvailability: () => req('loch:refreshAvailability'),
     setAgentTabNamingEnabled: (enabled: boolean) =>
       reqConfig('config:setAgentTabNamingEnabled', enabled),
     setDefaultClaudeTabType: (value: 'xterm' | 'json') =>
@@ -315,6 +318,10 @@ export function buildBackend(
       reqConfig('config:setChatPromotionDismissed', value),
     setJsonModeChatDensity: (value: 'compact' | 'comfy') =>
       reqConfig('config:setJsonModeChatDensity', value),
+    setJsonModeChatWidth: (value: 'reading' | 'full') =>
+      reqConfig('config:setJsonModeChatWidth', value),
+    setSubagentsColumnDefault: (value: 'expanded' | 'collapsed') =>
+      reqConfig('config:setSubagentsColumnDefault', value),
     setUiScale: (value: 'x-small' | 'small' | 'medium' | 'large' | 'x-large') =>
       reqConfig('config:setUiScale', value),
     setNessieColor: (value: string) => reqConfig('config:setNessieColor', value),
@@ -322,6 +329,8 @@ export function buildBackend(
       reqConfig('config:setJsonModeSendOnEnter', enabled),
     setAutoScrollToBottom: (enabled: boolean) =>
       reqConfig('config:setAutoScrollToBottom', enabled),
+    setCollapseFinishedTurns: (enabled: boolean) =>
+      reqConfig('config:setCollapseFinishedTurns', enabled),
     setJsonModeDefaultPermissionMode: (value: JsonClaudePermissionMode) =>
       reqConfig('config:setJsonModeDefaultPermissionMode', value),
     setJsonModeTranscriptWindow: (value: number) =>
@@ -333,6 +342,8 @@ export function buildBackend(
     // reviewer, so every client of a workspace wants the same value.
     setAgentReviewDelivery: (value: AgentReviewDelivery) =>
       req('config:setAgentReviewDelivery', value),
+    setAgentReviewsEnabled: (enabled: boolean) =>
+      req('config:setAgentReviewsEnabled', enabled),
     setAutoReviewOnGreenCi: (enabled: boolean) =>
       req('config:setAutoReviewOnGreenCi', enabled),
     setReviewAgent: (value: ReviewAgentChoice) => req('config:setReviewAgent', value),
@@ -352,7 +363,9 @@ export function buildBackend(
     grantPermission: (rule: { toolName: string; ruleContent?: string }, grantedFrom?: string) =>
       req('permissions:grant', rule, grantedFrom),
     revokePermission: (id: string) => req('permissions:revoke', id),
+    revokePermissions: (ids: string[]) => req('permissions:revokeMany', ids),
     clearPermissions: () => req('permissions:clear'),
+    forgetSetupCommand: (repoRoot: string) => req('permissions:forgetSetupCommand', repoRoot),
     setNewWorktreeAdvancedOpen: (open: boolean) =>
       reqConfig('config:setNewWorktreeAdvancedOpen', open),
     setStarterTasksDismissed: (dismissed: boolean) =>
@@ -449,7 +462,10 @@ export function buildBackend(
       }
     ) => req('agent:buildSpawnArgs', agentKind, opts),
 
-    setOnboardingQuest: (quest: string) => reqConfig('config:setOnboardingQuest', quest),
+    tourStartSomethingNew: () => req('onboarding:tourStartSomethingNew'),
+    tourDismiss: () => req('onboarding:tourDismiss'),
+    scanExistingWork: () => req('onboarding:scanExistingWork'),
+    importExistingWork: (repoRoots: string[]) => req('onboarding:importWork', repoRoots),
     setWorktreeBase: (mode: 'remote' | 'local') => reqConfig('config:setWorktreeBase', mode),
     setMergeStrategy: (strategy: 'squash' | 'merge-commit' | 'fast-forward') =>
       reqConfig('config:setMergeStrategy', strategy),
@@ -457,12 +473,16 @@ export function buildBackend(
       reqConfig('config:setSidebarDensity', density),
     setSidebarTabsExpansion: (mode: 'never' | 'selected' | 'all') =>
       reqConfig('config:setSidebarTabsExpansion', mode),
+    setSidebarProjectRows: (mode: 'full' | 'compact') =>
+      reqConfig('config:setSidebarProjectRows', mode),
     setSidebarDetails: (prefs: SidebarDetailPrefsByMode) =>
       reqConfig('config:setSidebarDetails', prefs),
     setHiddenBottomIcons: (hidden: HiddenBottomIcons) =>
       reqConfig('config:setHiddenBottomIcons', hidden),
     setBottomIconOrder: (order: BottomIconKey[]) =>
       reqConfig('config:setBottomIconOrder', order),
+    setSidebarProjectOrder: (order: string[]) =>
+      reqConfig('config:setSidebarProjectOrder', order),
 
     setEditor: (editorId: string) => reqConfig('config:setEditor', editorId),
     setRepoEditor: (repoRoot: string, editorId: string | null) =>
@@ -475,9 +495,25 @@ export function buildBackend(
     pinWorktree: (path: string) => req('pinned:pin', path),
     unpinWorktree: (path: string) => req('pinned:unpin', path),
     unsnooze: (path: string) => req('snooze:unsnooze', path),
+    markInboxSeen: (worktreePath: string, tabId: string) =>
+      req('inbox:markSeen', worktreePath, tabId),
+    markInboxPrSeen: (worktreePath: string, fingerprint: string) =>
+      req('inbox:markPrSeen', worktreePath, fingerprint),
     setSnoozeDefaultDays: (days: number) => reqConfig('config:setSnoozeDefaultDays', days),
     setCiNotifyOverride: (path: string, enabled: boolean | null) =>
       req('ciNotify:setOverride', path, enabled),
+    setSubscriptionMode: (
+      worktreePath: string,
+      tabId: string,
+      targetPath: string,
+      mode: 'interrupt' | 'silent'
+    ) => req('subscriptions:setMode', worktreePath, tabId, targetPath, mode),
+    unsubscribeTab: (worktreePath: string, tabId: string, targetPath: string) =>
+      req('subscriptions:unsubscribe', worktreePath, tabId, targetPath),
+    deliverHeldNotices: (worktreePath: string, tabId: string) =>
+      req('notifications:deliverHeld', worktreePath, tabId),
+    discardHeldNotices: (worktreePath: string, tabId: string) =>
+      req('notifications:discardHeld', worktreePath, tabId),
     setNotifyChatOnCiFailure: (enabled: boolean) =>
       reqConfig('config:setNotifyChatOnCiFailure', enabled),
     requestMergeConflictFix: (worktreePath: string) =>
@@ -623,9 +659,17 @@ export function buildBackend(
       onLocalSignal('app:uiScaleDown', () => callback()),
     onUiScaleReset: (callback: () => void) =>
       onLocalSignal('app:uiScaleReset', () => callback()),
+    onNavigateBack: (callback: () => void) =>
+      onLocalSignal('window:navigateBack', () => callback()),
+    onNavigateForward: (callback: () => void) =>
+      onLocalSignal('window:navigateForward', () => callback()),
     onFullscreenChanged: (callback: (isFullscreen: boolean) => void) =>
       onLocalSignal('window:fullscreenChanged', (...args: unknown[]) =>
         callback(Boolean(args[0]))
+      ),
+    onNotchInsetChanged: (callback: (inset: NotchInset | null) => void) =>
+      onLocalSignal('window:notchInsetChanged', (...args: unknown[]) =>
+        callback((args[0] as NotchInset | null | undefined) ?? null)
       ),
 
     acceptHooks: () => req('hooks:accept'),
@@ -732,6 +776,8 @@ export function buildBackend(
       req('jsonClaude:forkAt', id, entryId),
     openJsonClaudeAuthLoginTab: (worktreePath: string) =>
       req('jsonClaude:openAuthLoginTab', worktreePath),
+    setJsonClaudeComposerVisible: (id: string, visible: boolean) =>
+      req('jsonClaude:setComposerVisible', id, visible),
     setJsonClaudePermissionMode: (
       id: string,
       mode: JsonClaudePermissionMode

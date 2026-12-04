@@ -1,6 +1,6 @@
 import type { AppState } from '../shared/state'
 import { initialPRs } from '../shared/state/prs'
-import { initialOnboarding } from '../shared/state/onboarding'
+import { sanitizeTour } from '../shared/state/onboarding'
 import { initialHooks } from '../shared/state/hooks'
 import { initialWorktrees } from '../shared/state/worktrees'
 import { initialTerminals } from '../shared/state/terminals'
@@ -18,11 +18,16 @@ import { initialCiNotify } from '../shared/state/ci-notify'
 import { initialPinned } from '../shared/state/pinned'
 import { initialAnnouncements } from '../shared/state/announcements'
 import { initialScratchpad } from '../shared/state/scratchpad'
+import { initialLoch } from '../shared/state/loch'
 import { initialSshBootstrap } from '../shared/state/ssh-bootstrap'
 import { initialAssignedPRs } from '../shared/state/assigned-prs'
 import { initialConfigHealth, type ConfigLoadError } from '../shared/state/config-health'
 import { initialAliases } from '../shared/state/aliases'
 import { initialPermissions } from '../shared/state/permissions'
+import { initialSubscriptions, type WorktreeSubscription } from '../shared/state/subscriptions'
+import { initialOrigins, type WorktreeOrigin } from '../shared/state/origins'
+import { initialNotifications } from '../shared/state/notifications'
+import { initialInbox } from '../shared/state/inbox'
 import {
   initialReviews,
   type ReviewAuthor,
@@ -56,6 +61,7 @@ import {
   DEFAULT_MERGE_STRATEGY,
   DEFAULT_SIDEBAR_DENSITY,
   DEFAULT_SIDEBAR_TABS_EXPANSION,
+  DEFAULT_SIDEBAR_PROJECT_ROWS,
   DEFAULT_HARNESS_SYSTEM_PROMPT,
   DEFAULT_HARNESS_SYSTEM_PROMPT_MAIN,
   type Config
@@ -104,6 +110,37 @@ function flattenScratchpadNotes(
     if (!byPath) continue
     for (const [worktreePath, text] of Object.entries(byPath)) {
       if (typeof text === 'string' && text !== '') out[worktreePath] = text
+    }
+  }
+  return out
+}
+
+function isStoredSubscription(s: unknown): s is WorktreeSubscription {
+  if (!s || typeof s !== 'object') return false
+  const o = s as Record<string, unknown>
+  return (
+    typeof o.id === 'string' &&
+    typeof o.subscriberPath === 'string' &&
+    typeof o.subscriberTabId === 'string' &&
+    typeof o.targetPath === 'string' &&
+    typeof o.createdAt === 'number' &&
+    (o.note === undefined || typeof o.note === 'string') &&
+    (o.mode === undefined || o.mode === 'interrupt' || o.mode === 'silent')
+  )
+}
+
+function sanitizeOrigins(raw: unknown): Record<string, WorktreeOrigin> {
+  if (!raw || typeof raw !== 'object') return {}
+  const out: Record<string, WorktreeOrigin> = {}
+  for (const [path, o] of Object.entries(raw as Record<string, unknown>)) {
+    if (!o || typeof o !== 'object') continue
+    const r = o as Record<string, unknown>
+    if (
+      typeof r.creatorPath === 'string' &&
+      typeof r.creatorTabId === 'string' &&
+      typeof r.createdAt === 'number'
+    ) {
+      out[path] = { creatorPath: r.creatorPath, creatorTabId: r.creatorTabId, createdAt: r.createdAt }
     }
   }
   return out
@@ -202,10 +239,7 @@ export function buildInitialAppState(
   return {
     prs: initialPRs,
     configHealth: { ...initialConfigHealth, loadError: opts.configLoadError ?? null },
-    onboarding: {
-      ...initialOnboarding,
-      quest: config.onboarding?.quest ?? 'hidden'
-    },
+    onboarding: { tour: sanitizeTour(config.onboarding?.tour) },
     hooks: initialHooks,
     worktrees: { ...initialWorktrees, repoRoots: config.repoRoots || [] },
     terminals: initialTerminals,
@@ -222,15 +256,34 @@ export function buildInitialAppState(
     pinned: config.pinned ? { byPath: { ...config.pinned } } : initialPinned,
     announcements: initialAnnouncements,
     scratchpad: { byWorktreePath: flattenScratchpadNotes(config.scratchpadNotes) },
+    // Probed after boot (needs the login-shell PATH merge) — see index.ts.
+    loch: initialLoch,
     sshBootstrap: initialSshBootstrap,
     assignedPRs: initialAssignedPRs,
     aliases: config.aliases
       ? { byPath: { ...config.aliases } }
       : initialAliases,
-    permissions: config.permissionRules
-      ? { rules: sanitizePermissionRules(config.permissionRules) }
-      : initialPermissions,
+    permissions: {
+      rules: config.permissionRules
+        ? sanitizePermissionRules(config.permissionRules)
+        : initialPermissions.rules,
+      approvedSetupCommands: sanitizeApprovedSetupCommands(config.approvedSetupCommands)
+    },
     reviews: config.reviews ? { byPath: sanitizeReviews(config.reviews) } : initialReviews,
+    subscriptions: Array.isArray(config.worktreeSubscriptions)
+      ? { list: config.worktreeSubscriptions.filter(isStoredSubscription) }
+      : initialSubscriptions,
+    origins: config.worktreeOrigins
+      ? { byPath: sanitizeOrigins(config.worktreeOrigins) }
+      : initialOrigins,
+    notifications: initialNotifications,
+    inbox: config.inbox
+      ? {
+          turns: { ...config.inbox.turns },
+          seenAt: { ...config.inbox.seenAt },
+          prSeen: { ...config.inbox.prSeen }
+        }
+      : initialInbox,
     settings: {
       ...initialSettings,
       themeMode:
@@ -252,6 +305,7 @@ export function buildInitialAppState(
       codexEnvVars: config.codexEnvVars || {},
       cursorEnvVars: config.cursorEnvVars || {},
       harnessMcpEnabled: config.harnessMcpEnabled !== false,
+      promptSuggestionsEnabled: config.promptSuggestionsEnabled === true,
       nameClaudeSessions: config.nameClaudeSessions ?? false,
       terminalFontFamily: config.terminalFontFamily || DEFAULT_TERMINAL_FONT_FAMILY,
       terminalFontSize: config.terminalFontSize || DEFAULT_TERMINAL_FONT_SIZE,
@@ -262,6 +316,7 @@ export function buildInitialAppState(
       mergeStrategy: config.mergeStrategy || DEFAULT_MERGE_STRATEGY,
       sidebarDensity: config.sidebarDensity || DEFAULT_SIDEBAR_DENSITY,
       sidebarTabsExpansion: config.sidebarTabsExpansion || DEFAULT_SIDEBAR_TABS_EXPANSION,
+      sidebarProjectRows: config.sidebarProjectRows || DEFAULT_SIDEBAR_PROJECT_ROWS,
       sidebarDetails: {
         compact: { ...DEFAULT_SIDEBAR_DETAILS.compact, ...(config.sidebarDetails?.compact || {}) },
         comfy: { ...DEFAULT_SIDEBAR_DETAILS.comfy, ...(config.sidebarDetails?.comfy || {}) }
@@ -285,15 +340,24 @@ export function buildInitialAppState(
       wsTransportHost: config.wsTransportHost ?? '127.0.0.1',
       browserToolsEnabled: config.browserToolsEnabled !== false,
       browserToolsMode: config.browserToolsMode === 'view' ? 'view' : 'full',
-      conversationForkEnabled: config.conversationForkEnabled === true,
-      worktreeMessagingEnabled: config.worktreeMessagingEnabled === true,
+      conversationForkEnabled: config.conversationForkEnabled !== false,
+      worktreeMessagingEnabled: config.worktreeMessagingEnabled !== false,
+      lochBlameEnabled: config.lochBlameEnabled !== false,
+      lochRecordingRepos: Array.isArray(config.lochRecordingRepos) ? config.lochRecordingRepos : [],
+      lochPromptDismissedRepos: Array.isArray(config.lochPromptDismissedRepos)
+        ? config.lochPromptDismissedRepos
+        : [],
+      lochRecordNewRepos: typeof config.lochRecordNewRepos === 'boolean' ? config.lochRecordNewRepos : null,
       agentTabNamingEnabled: config.agentTabNamingEnabled !== false,
       defaultClaudeTabType: config.defaultClaudeTabType === 'json' ? 'json' : 'xterm',
       chatPromotionDismissed: config.chatPromotionDismissed === true,
-      autoApprovePermissions: config.autoApprovePermissions === true,
+      autoApprovePermissions: config.autoApprovePermissions !== false,
       autoApproveSteerInstructions: config.autoApproveSteerInstructions || '',
       useSystemClaudeForJsonMode: config.useSystemClaudeForJsonMode === true,
       jsonModeChatDensity: config.jsonModeChatDensity === 'comfy' ? 'comfy' : 'compact',
+      jsonModeChatWidth: config.jsonModeChatWidth === 'reading' ? 'reading' : 'full',
+      subagentsColumnDefault:
+        config.subagentsColumnDefault === 'collapsed' ? 'collapsed' : 'expanded',
       uiScale:
         config.uiScale === 'x-small' ||
         config.uiScale === 'medium' ||
@@ -304,6 +368,7 @@ export function buildInitialAppState(
       nessieColor: nessieColorById(config.nessieColor ?? '').id,
       jsonModeSendOnEnter: config.jsonModeSendOnEnter === true,
       autoScrollToBottom: config.autoScrollToBottom !== false,
+      collapseFinishedTurns: config.collapseFinishedTurns !== false,
       jsonModeDefaultPermissionMode: isJsonClaudePermissionMode(
         config.jsonModeDefaultPermissionMode
       )
@@ -332,11 +397,16 @@ export function buildInitialAppState(
         ? config.dismissedAnnouncementIds.filter((x): x is string => typeof x === 'string')
         : [],
       announcementsMuted: config.announcementsMuted === true,
+      firstLaunchAt:
+        typeof config.firstLaunchAt === 'number' && Number.isFinite(config.firstLaunchAt)
+          ? config.firstLaunchAt
+          : 0,
       showAssignedPRs: config.showAssignedPRs === true,
       preventSleepMode: PREVENT_SLEEP_MODES.includes(config.preventSleepMode as PreventSleepMode)
         ? (config.preventSleepMode as PreventSleepMode)
         : 'off',
       agentReviewDelivery: config.agentReviewDelivery === 'auto' ? 'auto' : 'draft',
+      agentReviewsEnabled: config.agentReviewsEnabled === true,
       autoReviewOnGreenCi: config.autoReviewOnGreenCi === true,
       reviewAgent:
         config.reviewAgent === 'claude' ||
@@ -351,7 +421,8 @@ export function buildInitialAppState(
       hiddenBottomIcons: sanitizeHiddenBottomIcons(config.hiddenBottomIcons),
       bottomIconOrder: resolveBottomIconOrder(
         sanitizeBottomIconOrder(config.bottomIconOrder)
-      )
+      ),
+      sidebarProjectOrder: sanitizeProjectOrder(config.sidebarProjectOrder)
     }
   }
 }
@@ -368,6 +439,13 @@ function sanitizeHiddenBottomIcons(
   return out
 }
 
+export function sanitizeProjectOrder(input: unknown): string[] {
+  if (!Array.isArray(input)) return []
+  const seen = new Set<string>()
+  for (const k of input) if (typeof k === 'string' && k) seen.add(k)
+  return [...seen]
+}
+
 function sanitizeBottomIconOrder(input: unknown): BottomIconKey[] {
   if (!Array.isArray(input)) return []
   const out: BottomIconKey[] = []
@@ -375,6 +453,17 @@ function sanitizeBottomIconOrder(input: unknown): BottomIconKey[] {
     if (typeof k === 'string' && (BOTTOM_ICON_KEYS as readonly string[]).includes(k)) {
       out.push(k as BottomIconKey)
     }
+  }
+  return out
+}
+
+/** Drops anything that isn't a non-empty string command keyed by an
+ *  absolute repo path, so a hand-edited config can't widen the gate. */
+export function sanitizeApprovedSetupCommands(raw: unknown): Record<string, string> {
+  const out: Record<string, string> = {}
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out
+  for (const [root, cmd] of Object.entries(raw as Record<string, unknown>)) {
+    if (root.startsWith('/') && typeof cmd === 'string' && cmd.trim()) out[root] = cmd
   }
   return out
 }

@@ -12,9 +12,8 @@ import {
 } from 'react'
 import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markdown'
 import { rehypeHighlightShared } from '../rehype-highlight-shared'
-import remarkGfm from 'remark-gfm'
-import { remarkInsight } from '../remark-insight'
-import { remarkMermaid } from '../remark-mermaid'
+import { ASSISTANT_REMARK_PLUGINS, USER_REMARK_PLUGINS } from '../chat-remark-plugins'
+import type { PluggableList } from 'unified'
 import { InsightCard } from './InsightCard'
 import { MarkdownPre } from './MermaidDiagram'
 import {
@@ -23,6 +22,7 @@ import {
   Bot,
   Brain,
   ChevronDown,
+  ChevronRight,
   ChevronUp,
   Square,
   Terminal,
@@ -37,9 +37,13 @@ import {
   Loader2
 } from 'lucide-react'
 import { openForkIntoWorktree } from './NewWorktreeScreen'
-import { useAliases, useJsonClaudeSession, useSettings, useWorktrees } from '../store'
+import { useAliases, useAppState, useJsonClaudeSession, useSettings, useWorktrees } from '../store'
+import { AgentIcon } from './AgentIcon'
+import { listChatMentionTargets, matchChatMentions } from '../../shared/chat-mention'
+import { ChatAgentColumn } from './ChatAgentColumn'
 import { DEFAULT_JSON_MODE_TRANSCRIPT_WINDOW } from '../../shared/state/settings'
 import { useBackend } from '../backend'
+import { isPromptSuggestionAcceptKey, offeredPromptSuggestion } from './prompt-suggestion'
 import { useJsonClaudeApprovals } from '../hooks/useJsonClaudeApprovals'
 import { JsonClaudeApprovalCard } from './JsonClaudeApprovalCard'
 import { JsonClaudeQuestionCard } from './JsonClaudeQuestionCard'
@@ -52,7 +56,21 @@ import {
 } from './json-mode-cards'
 import { NessIcon } from './json-mode-cards/tool-icons'
 import { ToolGroup } from './json-mode-cards/ToolGroup'
+import { TurnGroup } from './json-mode-cards/TurnGroup'
+import {
+  CHAT_ROW_CLASS,
+  CHAT_ROW_HIT_CLASS,
+  CHAT_ROW_STYLE,
+  ChatRowChildren,
+  Chevron
+} from './json-mode-cards/ChatRow'
+import {
+  foldFinishedTurns,
+  getEditedPaths,
+  type TurnSummary
+} from './json-mode-cards/turn-collapse'
 import { TaskCard } from './json-mode-cards/TaskCard'
+import { automationLabel } from './json-mode-cards/automation-label'
 import { buildChildrenMap, isSubAgentToolName } from './json-mode-cards/grouping'
 import { JsonModeMentionPopover, type MentionPopoverItem } from './JsonModeMentionPopover'
 import { JsonModeChatImageThumb } from './JsonModeChatImageThumb'
@@ -81,6 +99,7 @@ import {
 } from '../../shared/chat-image-src'
 import {
   QUESTION_TOOL_NAME,
+  type HeldNotice,
   type JsonClaudeAutomationSource,
   type JsonClaudeBackgroundAgent,
   type JsonClaudeChatEntry,
@@ -97,8 +116,7 @@ import {
   useFindController
 } from './JsonModeChatFind'
 
-// remarkMermaid must run after remarkInsight, which rebuilds the tree.
-const REMARK_PLUGINS = [remarkGfm, remarkInsight, remarkMermaid]
+const REMARK_PLUGINS = ASSISTANT_REMARK_PLUGINS
 const REHYPE_PLUGINS = [rehypeHighlightShared, rehypeColorHex]
 
 /** Markdown `![alt](…)` in a message. An agent that just took a browser
@@ -268,9 +286,12 @@ function rehypeColorHex() {
  *  [query, currentHitBlockId, forceOpenTick] — none of which move while
  *  a message streams — so the memo actually gets to bail. */
 const MarkdownWithFind = memo(function MarkdownWithFind({
-  children
+  children,
+  remarkPlugins = REMARK_PLUGINS
 }: {
   children: string
+  /** Must be a stable (module-level) reference, or the memo never bails. */
+  remarkPlugins?: PluggableList
 }): JSX.Element {
   const { query } = useFind()
   const rehypePlugins = useMemo(() => {
@@ -279,7 +300,7 @@ const MarkdownWithFind = memo(function MarkdownWithFind({
   }, [query])
   return (
     <ReactMarkdown
-      remarkPlugins={REMARK_PLUGINS}
+      remarkPlugins={remarkPlugins}
       rehypePlugins={rehypePlugins}
       components={MARKDOWN_COMPONENTS}
       urlTransform={chatUrlTransform}
@@ -409,6 +430,12 @@ interface JsonModeChatProps {
    *  the tab explicitly via panes:wakeTab (right-click menu or first
    *  selection). Defaults to 'awake' for back-compat callers. */
   mode?: 'awake' | 'asleep'
+  /** Mount the subagents column beside the transcript. Only the tab on
+   *  screen should — the column polls while agents run. */
+  showSubagents?: boolean
+  /** This tab is the one on screen in its pane. Defaults to true for
+   *  callers that only mount the selected tab. */
+  visible?: boolean
 }
 
 // All per-tool card components live in src/renderer/components/json-mode-cards/
@@ -439,6 +466,12 @@ interface RenderedRow {
    *  agent work between user-facing replies), but ToolGroup counts it
    *  separately in the header. */
   isThinking?: boolean
+  /** Fields read by foldFinishedTurns — see TurnRow. */
+  timestamp?: number
+  isTurnStart?: boolean
+  isTurnError?: boolean
+  editedPaths?: string[]
+  coveredEntryIds?: string[]
 }
 
 function ThinkingCard({
@@ -468,60 +501,41 @@ function ThinkingCard({
   const forceOpen = find.forceOpenIds.has(blockId)
   const isOpen = expanded || forceOpen
   const isCurrentHit = find.currentHitBlockId === blockId
-  const charCount = text.length
   return (
     <div
       data-find-block-id={blockId}
-      className={`my-1 border ${isCurrentHit ? 'border-accent ring-2 ring-accent/50' : 'border-border/40'} bg-app/30 overflow-hidden`}
-      style={{ borderRadius: 'var(--chat-bubble-radius)' }}
+      className={isCurrentHit ? CHAT_ROW_HIT_CLASS : undefined}
     >
       <button
         type="button"
         onClick={() => setExpanded((v) => !v)}
-        className="w-full flex items-center gap-2 hover:bg-app/50 cursor-pointer text-left transition-colors"
-        style={{
-          paddingInline: 'var(--chat-chrome-px)',
-          paddingBlock: 'var(--chat-chrome-py)',
-          fontSize: 'var(--chat-chrome-text)'
-        }}
+        className={CHAT_ROW_CLASS}
+        style={CHAT_ROW_STYLE}
       >
-        <span className="text-muted text-xs w-2 shrink-0 select-none">
-          {isOpen ? '▾' : '▸'}
-        </span>
-        <Brain className="icon-xs text-muted shrink-0" />
-        <span
-          className="text-muted shrink-0"
-          style={{ fontFamily: 'var(--chat-tool-name-family)' }}
-        >
-          {isPartial ? 'Thinking' : 'Thought'}
-        </span>
+        <Chevron open={isOpen} />
+        <Brain className="icon-xs shrink-0" />
+        <span className="shrink-0">{isPartial ? 'Thinking' : 'Thought'}</span>
         {isPartial && (
           <span
             className="json-claude-spinner shrink-0"
             aria-label="thinking"
           />
         )}
-        {charCount > 0 && (
-          <span
-            className="text-muted/60 shrink-0"
-            style={{ fontSize: 'var(--chat-meta-text)' }}
-          >
-            · {charCount} chars
-          </span>
-        )}
       </button>
       {isOpen && (
-        <div className="px-3 py-2 border-t border-border/30 markdown italic text-muted text-xs leading-relaxed">
-          {text ? (
-            <MarkdownWithFind>{text}</MarkdownWithFind>
-          ) : !isPartial ? (
-            // Claude Code can return signed-but-empty thinking blocks
-            // (the API tier elides plaintext but keeps a signature so
-            // the model can verify its prior reasoning on the next
-            // turn). Surface that explicitly instead of an empty card.
-            <span className="opacity-70">(hidden)</span>
-          ) : null}
-        </div>
+        <ChatRowChildren>
+          <div className="py-1 markdown italic text-muted text-xs leading-relaxed">
+            {text ? (
+              <MarkdownWithFind>{text}</MarkdownWithFind>
+            ) : !isPartial ? (
+              // Claude Code can return signed-but-empty thinking blocks
+              // (the API tier elides plaintext but keeps a signature so
+              // the model can verify its prior reasoning on the next
+              // turn). Surface that explicitly instead of an empty card.
+              <span className="opacity-70">(hidden)</span>
+            ) : null}
+          </div>
+        </ChatRowChildren>
       )}
     </div>
   )
@@ -554,35 +568,21 @@ function CompactCard({
   return (
     <div
       data-find-block-id={blockId}
-      className={`my-2 border ${isCurrentHit ? 'border-accent ring-2 ring-accent/50' : 'border-info/40'} bg-info/5 overflow-hidden`}
-      style={{ borderRadius: 'var(--chat-bubble-radius)' }}
+      className={isCurrentHit ? CHAT_ROW_HIT_CLASS : undefined}
     >
       <button
         type="button"
         onClick={() => setExpanded((v) => !v)}
-        className={`w-full flex items-center gap-2 ${
-          isOpen ? 'border-b border-info/30' : ''
-        } bg-info/10 hover:bg-info/15 cursor-pointer transition-colors text-left`}
-        style={{
-          paddingInline: 'var(--chat-chrome-px)',
-          paddingBlock: 'var(--chat-chrome-py)',
-          fontSize: 'var(--chat-chrome-text)'
-        }}
+        className={CHAT_ROW_CLASS}
+        style={CHAT_ROW_STYLE}
       >
-        <span className="text-info/70 text-xs w-2 shrink-0 select-none">
-          {isOpen ? '▾' : '▸'}
-        </span>
+        <Chevron open={isOpen} />
         <Layers className="icon-xs text-info shrink-0" />
-        <span
-          className="font-semibold shrink-0 text-info"
-          style={{ fontFamily: 'var(--chat-tool-name-family)' }}
-        >
-          Compact
-        </span>
-        <span className="opacity-70 truncate flex-1 min-w-0">{subtitle}</span>
+        <span className="font-medium shrink-0 text-info">Compact</span>
+        <span className="truncate flex-1 min-w-0">{subtitle}</span>
         {triggerLabel && (
           <span
-            className="uppercase tracking-wide text-info/80 bg-info/10 border border-info/30 rounded px-1 py-0.5 shrink-0"
+            className="uppercase tracking-wide opacity-70 shrink-0"
             style={{ fontSize: 'var(--chat-meta-text)' }}
           >
             {triggerLabel}
@@ -590,24 +590,26 @@ function CompactCard({
         )}
       </button>
       {isOpen && (
-        <div className="px-3 py-2 text-xs text-muted space-y-1">
-          <div>
-            <HighlightedText text={COMPACT_BODY_TEXT} />
-          </div>
-          {(typeof preTokens === 'number' ||
-            typeof postTokens === 'number') && (
-            <div className="font-mono text-xs text-faint">
-              {typeof preTokens === 'number' && (
-                <span>before: {preTokens.toLocaleString()} tokens</span>
-              )}
-              {typeof preTokens === 'number' &&
-                typeof postTokens === 'number' && <span> · </span>}
-              {typeof postTokens === 'number' && (
-                <span>after: {postTokens.toLocaleString()} tokens</span>
-              )}
+        <ChatRowChildren>
+          <div className="py-1 text-xs text-muted space-y-1">
+            <div>
+              <HighlightedText text={COMPACT_BODY_TEXT} />
             </div>
-          )}
-        </div>
+            {(typeof preTokens === 'number' ||
+              typeof postTokens === 'number') && (
+              <div className="font-mono text-xs text-faint">
+                {typeof preTokens === 'number' && (
+                  <span>before: {preTokens.toLocaleString()} tokens</span>
+                )}
+                {typeof preTokens === 'number' &&
+                  typeof postTokens === 'number' && <span> · </span>}
+                {typeof postTokens === 'number' && (
+                  <span>after: {postTokens.toLocaleString()} tokens</span>
+                )}
+              </div>
+            )}
+          </div>
+        </ChatRowChildren>
       )}
     </div>
   )
@@ -902,53 +904,6 @@ function RateLimitErrorCard({
   )
 }
 
-/** `brand` picks the gradient chrome the ness-control tool cards use.
- *  A CI failure keeps the warning tone — it's a problem report, not a
- *  Ness feature showing off. */
-function automationLabel(
-  source: JsonClaudeAutomationSource,
-  from?: string
-): { label: string; note: string; brand: boolean } {
-  if (source === 'worktree-message') {
-    return {
-      label: from ? `Agent Message · from ${from}` : 'Agent Message',
-      note: 'sent by another worktree',
-      brand: true
-    }
-  }
-  if (source === 'review') {
-    return {
-      label: from ? `Code Review · from ${from}` : 'Code Review',
-      note: 'submitted in the Review tab',
-      brand: true
-    }
-  }
-  if (source === 'worktree-kickoff') {
-    return {
-      label: from ? `Task Brief · from ${from}` : 'Task Brief',
-      note: 'opened this worktree',
-      brand: true
-    }
-  }
-  // The body here is the human's own kickoff prompt — only the stripped
-  // footer (rename yourself) was Ness's, hence "your prompt".
-  if (source === 'worktree-autoname') {
-    return {
-      label: 'Kickoff Prompt',
-      note: 'opened this worktree · naming it from your prompt',
-      brand: true
-    }
-  }
-  // The one automation the user fires by hand, so it says who asked.
-  if (source === 'merge-conflict') {
-    return {
-      label: 'Ness · Merge conflicts',
-      note: 'you asked the agent to resolve them',
-      brand: false
-    }
-  }
-  return { label: 'Ness · CI failure', note: 'sent automatically', brand: false }
-}
 
 /** A user turn Ness injected on the human's behalf. Sits on the user
  *  side of the transcript because that's what it is on the wire, but is
@@ -966,29 +921,23 @@ function AutomatedTurnCard({
   isQueued: boolean
   onCancelQueued: () => void
 }): JSX.Element {
-  const { label, note, brand } = automationLabel(source, from)
+  const { label, note, brand, collapsed } = automationLabel(source, from)
+  const [open, setOpen] = useState(!collapsed)
   const Icon = brand ? NessIcon : Bot
   return (
     <div className="flex justify-end">
       <div
-        className={`group border overflow-hidden ${
-          brand ? 'border-warning/40 bg-panel' : 'border-warning/40 bg-warning/5'
-        } ${isQueued ? 'opacity-70' : ''}`}
+        className={`group overflow-hidden ${brand ? 'bg-panel' : 'bg-warning/5'} ${
+          isQueued ? 'opacity-70' : ''
+        }`}
         style={{
           maxWidth: 'var(--chat-bubble-max)',
-          borderRadius: 'var(--chat-bubble-radius)'
+          borderRadius: 'var(--chat-prompt-radius)'
         }}
       >
-        {brand && <div className="brand-gradient-bg h-0.5" />}
         <div
-          className={`flex items-center gap-2 border-b ${
-            brand ? 'bg-app/40 border-border' : 'bg-warning/10 border-warning/30'
-          }`}
-          style={{
-            paddingInline: 'var(--chat-chrome-px)',
-            paddingBlock: 'var(--chat-chrome-py)',
-            fontSize: 'var(--chat-chrome-text)'
-          }}
+          className="flex items-center gap-2 px-4 pt-2.5"
+          style={{ fontSize: 'var(--chat-chrome-text)' }}
         >
           <Icon className={brand ? 'icon-sm shrink-0' : 'icon-xs shrink-0 text-warning'} />
           <span
@@ -1002,6 +951,16 @@ function AutomatedTurnCard({
             {label}
           </span>
           <span className="text-muted truncate">{note}</span>
+          {collapsed && (
+            <button
+              onClick={() => setOpen((o) => !o)}
+              className="flex items-center gap-0.5 shrink-0 ml-auto text-muted hover:text-fg cursor-pointer"
+              aria-expanded={open}
+            >
+              {open ? 'Hide prompt' : 'Show prompt'}
+              {open ? <ChevronDown className="icon-xs" /> : <ChevronRight className="icon-xs" />}
+            </button>
+          )}
           {isQueued && (
             <div className="flex items-center gap-1 shrink-0 ml-auto">
               <span
@@ -1021,12 +980,66 @@ function AutomatedTurnCard({
             </div>
           )}
         </div>
-        <div
-          className="px-3 py-2 whitespace-pre-wrap break-words"
-          style={{ fontSize: 'var(--chat-body-text)' }}
+        {open ? (
+          <div
+            className="px-4 pt-1 pb-2.5 markdown leading-relaxed"
+            style={{ fontSize: 'var(--chat-body-text)' }}
+          >
+            {/* Ness-composed bodies are plain text with markdown sprinkled in
+                and rely on single newlines, same as typed text. */}
+            <MarkdownWithFind remarkPlugins={USER_REMARK_PLUGINS}>{text}</MarkdownWithFind>
+          </div>
+        ) : (
+          <div className="pb-2.5" />
+        )}
+      </div>
+    </div>
+  )
+}
+
+/** Silent notifications Ness held for this tab and released with the turn
+ *  below. Collapsed by default: they were deliberately not worth an
+ *  interrupt, so they shouldn't shout in the transcript either. */
+function HeldNoticesCard({ notices }: { notices: HeldNotice[] }): JSX.Element {
+  const [open, setOpen] = useState(false)
+  return (
+    <div className="flex justify-end">
+      <div
+        className="bg-panel overflow-hidden"
+        style={{ maxWidth: 'var(--chat-bubble-max)', borderRadius: 'var(--chat-prompt-radius)' }}
+      >
+        <button
+          onClick={() => setOpen((v) => !v)}
+          className="w-full flex items-center gap-2 text-left cursor-pointer px-4 py-2.5 text-muted hover:text-fg transition-colors"
+          style={{
+            fontSize: 'var(--chat-chrome-text)'
+          }}
+          aria-expanded={open}
         >
-          <HighlightedText text={text} />
-        </div>
+          <Chevron open={open} />
+          <NessIcon className="icon-sm shrink-0" />
+          <span
+            className="font-semibold shrink-0 brand-gradient-text"
+            style={{ fontFamily: 'var(--chat-tool-name-family)' }}
+          >
+            {notices.length === 1 ? '1 held notification' : `${notices.length} held notifications`}
+          </span>
+          <span className="text-muted truncate">delivered with this turn</span>
+        </button>
+        {open && (
+          <div className="px-4 pb-2.5 space-y-3">
+            {notices.map((n, i) => (
+              <div key={i} style={{ fontSize: 'var(--chat-body-text)' }}>
+                <div className="text-muted mb-1" style={{ fontSize: 'var(--chat-meta-text)' }}>
+                  {automationLabel(n.source, n.from).label}
+                </div>
+                <div className="markdown leading-relaxed">
+                  <MarkdownWithFind remarkPlugins={USER_REMARK_PLUGINS}>{n.body}</MarkdownWithFind>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   )
@@ -1034,6 +1047,8 @@ function AutomatedTurnCard({
 
 interface RenderContext {
   resultsByToolUseId: Map<string, ToolResultView>
+  /** tool_use id → the tool_result entry that carried its output. */
+  resultEntryIdByToolUseId: Map<string, string>
   childrenByParentToolUseId: Map<string, JsonClaudeChatEntry[]>
   approvalCard: (toolUseId: string | undefined) => ReactNode
   pendingToolUseIds: Set<string>
@@ -1061,11 +1076,20 @@ function renderEntries(
 ): RenderedRow[] {
   const rows: RenderedRow[] = []
   for (const entry of entries) {
+    if (entry.kind === 'user' && entry.heldNotices && entry.heldNotices.length > 0) {
+      rows.push({
+        key: `${entry.entryId}-held`,
+        entryId: entry.entryId,
+        type: 'text',
+        node: <HeldNoticesCard notices={entry.heldNotices} />
+      })
+    }
     if (entry.kind === 'user' && entry.automation) {
       rows.push({
         key: entry.entryId,
         entryId: entry.entryId,
         type: 'text',
+        isTurnStart: !entry.isQueued,
         node: (
           <AutomatedTurnCard
             source={entry.automation}
@@ -1084,20 +1108,23 @@ function renderEntries(
         key: entry.entryId,
         entryId: entry.entryId,
         type: 'text',
+        isTurnStart: !queued,
         node: queued ? (
           <div className="flex justify-end">
             <div
-              className="bg-accent/10 border border-dashed border-accent/40 pl-3 pr-1 py-2 opacity-70 flex items-start gap-2"
+              className="bg-accent/5 pl-4 pr-1.5 py-2.5 opacity-70 flex items-start gap-2"
               style={{
                 maxWidth: 'var(--chat-bubble-max)',
-                borderRadius: 'var(--chat-bubble-radius)'
+                borderRadius: 'var(--chat-prompt-radius)'
               }}
             >
               <div
-                className="flex-1 min-w-0 whitespace-pre-wrap break-words"
+                className="flex-1 min-w-0 markdown markdown-user"
                 style={{ fontSize: 'var(--chat-body-text)' }}
               >
-                <HighlightedText text={entry.text ?? ''} />
+                <MarkdownWithFind remarkPlugins={USER_REMARK_PLUGINS}>
+                  {entry.text ?? ''}
+                </MarkdownWithFind>
               </div>
               <div className="flex items-center gap-1 shrink-0">
                 <span
@@ -1120,14 +1147,18 @@ function renderEntries(
         ) : (
           <div className="flex justify-end">
             <div
-              className="bg-accent/15 border border-accent/30 px-3 py-2 whitespace-pre-wrap break-words"
+              className="bg-accent/10 px-4 py-2.5"
               style={{
                 maxWidth: 'var(--chat-bubble-max)',
-                borderRadius: 'var(--chat-bubble-radius)',
+                borderRadius: 'var(--chat-prompt-radius)',
                 fontSize: 'var(--chat-body-text)'
               }}
             >
-              <HighlightedText text={entry.text ?? ''} />
+              <div className="markdown markdown-user">
+                <MarkdownWithFind remarkPlugins={USER_REMARK_PLUGINS}>
+                  {entry.text ?? ''}
+                </MarkdownWithFind>
+              </div>
               {entry.images && entry.images.length > 0 && (
                 <div className="mt-2 flex flex-wrap gap-1.5">
                   {entry.images.map((img) => (
@@ -1174,6 +1205,7 @@ function renderEntries(
         key: entry.entryId,
         entryId: entry.entryId,
         type: 'text',
+        isTurnError: true,
         node: (
           <SubprocessExitCard
             message={entry.errorMessage ?? defaultMsg}
@@ -1190,6 +1222,7 @@ function renderEntries(
         key: entry.entryId,
         entryId: entry.entryId,
         type: 'tool',
+        isTurnError: true,
         node: (
           <AuthFailureCard
             message={entry.errorMessage}
@@ -1219,6 +1252,7 @@ function renderEntries(
         key: entry.entryId,
         entryId: entry.entryId,
         type: 'tool',
+        isTurnError: true,
         node: <AgentErrorCard message={entry.errorMessage ?? 'The agent reported an error'} />
       })
       continue
@@ -1228,6 +1262,7 @@ function renderEntries(
         key: entry.entryId,
         entryId: entry.entryId,
         type: 'tool',
+        isTurnError: true,
         node: (
           <RateLimitErrorCard
             message={entry.errorMessage ?? 'Rate limit reached'}
@@ -1296,6 +1331,10 @@ function renderEntries(
           let subAgentBody: ReactNode = null
           let subAgentChildCount = 0
           let subAgentDescendantHasPendingApproval = false
+          const resultEntryId = block.id
+            ? ctx.resultEntryIdByToolUseId.get(block.id)
+            : undefined
+          const coveredEntryIds = resultEntryId ? [resultEntryId] : []
           if (isSubAgentToolName(block.name) && block.id) {
             const childEntries =
               ctx.childrenByParentToolUseId.get(block.id) ?? []
@@ -1305,6 +1344,10 @@ function renderEntries(
               subAgentDescendantHasPendingApproval = childRows.some(
                 (r) => r.hasPendingApproval
               )
+              for (const c of childEntries) coveredEntryIds.push(c.entryId)
+              for (const r of childRows) {
+                coveredEntryIds.push(...(r.coveredEntryIds ?? []))
+              }
               subAgentBody = renderGroupedItems(
                 groupConsecutiveToolRows(childRows)
               )
@@ -1318,6 +1361,8 @@ function renderEntries(
             toolIntent: getToolIntent(block) ?? undefined,
             hasError: !!result?.isError,
             images: result?.images,
+            editedPaths: getEditedPaths(block.name, block.input),
+            ...(coveredEntryIds.length > 0 ? { coveredEntryIds } : {}),
             hasPendingApproval:
               (!!block.id && ctx.pendingToolUseIds.has(block.id)) ||
               subAgentDescendantHasPendingApproval,
@@ -1328,7 +1373,6 @@ function renderEntries(
                     id={block.id}
                     name={block.name || 'tool'}
                     subtitle="preparing call…"
-                    variant="info"
                   >
                     <div className="px-2 py-1.5 text-xs text-muted italic flex items-center gap-2">
                       <span className="json-claude-cursor" />
@@ -1363,6 +1407,10 @@ function renderEntries(
     }
     // tool_result entries are folded into their tool_use cards above.
   }
+  const timestampById = new Map(entries.map((e) => [e.entryId, e.timestamp]))
+  for (const r of rows) {
+    if (r.entryId) r.timestamp = timestampById.get(r.entryId)
+  }
   return rows
 }
 
@@ -1371,6 +1419,18 @@ interface GroupedItem {
   key: string
   rows: RenderedRow[]
 }
+
+/** A top-level transcript item: a row or tool group, or a finished turn
+ *  folded behind its summary strip. */
+type DisplayItem =
+  | GroupedItem
+  | {
+      kind: 'turn'
+      key: string
+      rows: RenderedRow[]
+      summary: TurnSummary
+      items: GroupedItem[]
+    }
 
 function groupConsecutiveToolRows(rows: RenderedRow[]): GroupedItem[] {
   const out: GroupedItem[] = []
@@ -1426,18 +1486,28 @@ function anchorTopPadding(): number {
   return 0.75 * parseFloat(getComputedStyle(document.documentElement).fontSize)
 }
 
-export function JsonModeChat({ sessionId, worktreePath, mode = 'awake' }: JsonModeChatProps): JSX.Element {
+export function JsonModeChat({
+  sessionId,
+  worktreePath,
+  mode = 'awake',
+  showSubagents = false,
+  visible = true
+}: JsonModeChatProps): JSX.Element {
+  const [subagentChipSlot, setSubagentChipSlot] = useState<HTMLSpanElement | null>(null)
   const backend = useBackend()
   const session = useJsonClaudeSession(sessionId)
   const { pending, resolve } = useJsonClaudeApprovals(sessionId)
   const {
     jsonModeChatDensity: density,
+    jsonModeChatWidth,
     jsonModeSendOnEnter: sendOnEnter,
     autoScrollToBottom,
+    collapseFinishedTurns,
     jsonModeTranscriptWindow,
     defaultClaudeTabType,
     conversationForkEnabled,
-    worktreeMessagingEnabled
+    worktreeMessagingEnabled,
+    promptSuggestionsEnabled
   } = useSettings()
   const worktrees = useWorktrees()
   const aliases = useAliases()
@@ -1497,6 +1567,25 @@ export function JsonModeChat({ sessionId, worktreePath, mode = 'awake' }: JsonMo
     }>
   >([])
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
+  // Tell main whether this composer is on screen, so a chat nobody is
+  // looking at doesn't spend a prompt-suggestion generation every turn.
+  // Page visibility rather than window focus: a paused process generates
+  // nothing at turn end, so pausing on blur would lose the suggestion for
+  // someone watching the chat from another app.
+  const [pageVisible, setPageVisible] = useState(
+    () => typeof document === 'undefined' || document.visibilityState === 'visible'
+  )
+  useEffect(() => {
+    const onChange = (): void => setPageVisible(document.visibilityState === 'visible')
+    document.addEventListener('visibilitychange', onChange)
+    return () => document.removeEventListener('visibilitychange', onChange)
+  }, [])
+  const composerOnScreen = visible && pageVisible && mode !== 'asleep'
+  useEffect(() => {
+    if (!composerOnScreen) return
+    void backend.setJsonClaudeComposerVisible(sessionId, true)
+    return () => void backend.setJsonClaudeComposerVisible(sessionId, false)
+  }, [backend, sessionId, composerOnScreen])
   // px = null means never resized, so the composer auto-grows with content.
   // Once the user drags the divider it becomes a fixed height and auto-grow
   // stops; double-clicking the divider returns it to null.
@@ -1683,17 +1772,25 @@ export function JsonModeChat({ sessionId, worktreePath, mode = 'awake' }: JsonMo
   }, [sessionId, worktreePath, session, mode])
 
   // Lazy-load the chat history. The wire snapshot ships sessions with
-  // entries=[] to keep initial-load latency bounded; we fetch once per
-  // sessionId here and trust the slice-side `entriesSeeded` dispatch to
-  // populate. Empty result is normal (truly empty session) and the ref
-  // prevents a refetch loop in that case.
-  const fetchedEntriesForSession = useRef<Set<string>>(new Set())
+  // entries=[] and entriesHydrated=false to keep initial-load latency
+  // bounded; we fetch whenever the session isn't hydrated and trust the
+  // slice-side `entriesSeeded` dispatch to populate (it flips the flag
+  // even for an empty session, so this can't loop). Keyed on the flag, not
+  // "once per sessionId": a remote backend's reconnect delivers a fresh
+  // stripped snapshot, and a once-only fetch left the chat blank after it.
+  // `session` (not just its id) is a dep so a reconnect re-runs this even
+  // when an earlier fetch failed while disconnected.
+  const entriesFetchInFlight = useRef<string | null>(null)
+  const entriesHydratedForFetch = session?.entriesHydrated ?? false
   useEffect(() => {
-    if (!session) return
-    if (fetchedEntriesForSession.current.has(sessionId)) return
-    fetchedEntriesForSession.current.add(sessionId)
-    void backend.getJsonClaudeEntries(sessionId)
-  }, [sessionId, session])
+    if (!session || entriesHydratedForFetch) return
+    if (entriesFetchInFlight.current === sessionId) return
+    entriesFetchInFlight.current = sessionId
+    const done = (): void => {
+      if (entriesFetchInFlight.current === sessionId) entriesFetchInFlight.current = null
+    }
+    void backend.getJsonClaudeEntries(sessionId).then(done, done)
+  }, [sessionId, session, entriesHydratedForFetch])
 
   useEffect(() => {
     const el = scrollRef.current
@@ -1984,10 +2081,12 @@ export function JsonModeChat({ sessionId, worktreePath, mode = 'awake' }: JsonMo
     // entries array (results live in top-level tool_result entries
     // even when their corresponding tool_use was a sub-agent's call).
     const resultsByToolUseId = new Map<string, ToolResultView>()
+    const resultEntryIdByToolUseId = new Map<string, string>()
     for (const entry of deferredEntries) {
       if (entry.kind !== 'tool_result' || !entry.blocks) continue
       for (const b of entry.blocks) {
         if (b.type === 'tool_result' && b.toolUseId) {
+          resultEntryIdByToolUseId.set(b.toolUseId, entry.entryId)
           resultsByToolUseId.set(b.toolUseId, {
             content: b.content || '',
             isError: !!b.isError,
@@ -2024,6 +2123,7 @@ export function JsonModeChat({ sessionId, worktreePath, mode = 'awake' }: JsonMo
       hiddenEntryCount: windowStart,
       rows: renderEntries(windowedEntries, {
         resultsByToolUseId,
+        resultEntryIdByToolUseId,
         childrenByParentToolUseId,
         backgroundAgents,
         approvalCard: renderApprovalForToolUseId,
@@ -2071,10 +2171,30 @@ export function JsonModeChat({ sessionId, worktreePath, mode = 'awake' }: JsonMo
     session?.state
   ])
 
-  const groupedItems = useMemo(() => groupConsecutiveToolRows(rows), [rows])
+  const sessionBusy = !!session?.busy
+  const turnStartedAt = session?.turnStartedAt
+  const displayItems = useMemo<DisplayItem[]>(() => {
+    if (!collapseFinishedTurns) return groupConsecutiveToolRows(rows)
+    return foldFinishedTurns(rows, {
+      busy: sessionBusy,
+      turnStartedAt
+    }).flatMap((item): DisplayItem[] =>
+      item.kind === 'rows'
+        ? groupConsecutiveToolRows(item.rows)
+        : [
+            {
+              kind: 'turn',
+              key: item.key,
+              rows: item.rows,
+              summary: item.summary,
+              items: groupConsecutiveToolRows(item.rows)
+            }
+          ]
+    )
+  }, [rows, collapseFinishedTurns, sessionBusy, turnStartedAt])
 
   // The anchor for "pin prompt to top" mode is the most recent non-queued
-  // user entry. Derived from `entries` (not `groupedItems`) so the id is
+  // user entry. Derived from `entries` (not `displayItems`) so the id is
   // stable across group-shape changes (e.g. tool_use turns that resolve to
   // a single group after streaming completes).
   const lastUserEntryId = useMemo<string | null>(() => {
@@ -2166,6 +2286,32 @@ export function JsonModeChat({ sessionId, worktreePath, mode = 'awake' }: JsonMo
     },
     [rewindDisabledReason, forkDisabledReason]
   )
+  // Rewind is only meaningful on assistant rows — right-clicking a user
+  // bubble or any other kind of row falls through to the browser default.
+  // For ToolGroup the target is the first tool's parent assistant entry,
+  // which is exactly the entry to rewind to. Rows inside an expanded
+  // TurnGroup go through here too, so each keeps its own menu.
+  const renderTranscriptItem = (g: GroupedItem): JSX.Element => {
+    const targetEntryId = g.rows[0]?.entryId
+    const targetEntry = targetEntryId
+      ? entries[entryIndexById.get(targetEntryId) ?? -1]
+      : undefined
+    const onContextMenu =
+      hasMessageMenu && targetEntryId && targetEntry?.kind === 'assistant'
+        ? (e: ReactMouseEvent): void => openRewindMenu(targetEntryId, e)
+        : undefined
+    const isAnchor = targetEntryId != null && targetEntryId === lastUserEntryId
+    const anchorRef = isAnchor
+      ? (el: HTMLDivElement | null): void => {
+          anchorPromptRef.current = el
+        }
+      : undefined
+    return (
+      <div key={g.key} ref={anchorRef} onContextMenu={onContextMenu}>
+        {g.kind === 'single' ? g.rows[0].node : <ToolGroup rows={g.rows} />}
+      </div>
+    )
+  }
   const performRewind = useCallback(
     async (entryId: string) => {
       setRewindMenu(null)
@@ -2335,6 +2481,20 @@ export function JsonModeChat({ sessionId, worktreePath, mode = 'awake' }: JsonMo
       }))
   }, [worktreeMessagingEnabled, worktrees.list, aliases.byPath, worktreePath])
 
+  // Panes are read only while an @-mention is being typed: the map changes
+  // on every tab focus/rename in any worktree, and re-rendering every
+  // mounted chat for that would buy nothing the rest of the time.
+  const mentionPanes = useAppState((s) =>
+    mentionTrigger !== null && worktreeMessagingEnabled ? s.terminals.panes : null
+  )
+  const chatMentionTargets = useMemo(
+    () =>
+      mentionPanes
+        ? listChatMentionTargets(worktrees.list, mentionPanes, aliases.byPath, sessionId)
+        : [],
+    [mentionPanes, worktrees.list, aliases.byPath, sessionId]
+  )
+
   const mentionItems = useMemo<MentionPopoverItem[]>(() => {
     if (mentionDismissed === draft) return []
     if (modelPickerTrigger !== null) {
@@ -2435,7 +2595,22 @@ export function JsonModeChat({ sessionId, worktreePath, mode = 'awake' }: JsonMo
         labelMatchIndices: r.indices,
         icon: <FileText className="icon-xs" />
       }))
-      return [...matchWorktreeMentions(q, worktreeMentionTargets), ...fileRows]
+      // The row shows the tab's name; picking it inserts the token, which
+      // is what send_message resolves.
+      const chatRows: MentionPopoverItem[] = matchChatMentions(q, chatMentionTargets).map(
+        ({ target, labelAt }) => ({
+          key: `chat:${target.worktreePath}#${target.tabId}`,
+          label: target.label,
+          insertText: target.token,
+          labelMatchIndices:
+            labelAt === -1
+              ? undefined
+              : Array.from({ length: q.trim().length }, (_, i) => labelAt + i),
+          description: target.worktreeName,
+          icon: <AgentIcon kind={target.agentKind} className="icon-xs" />
+        })
+      )
+      return [...matchWorktreeMentions(q, worktreeMentionTargets), ...chatRows, ...fileRows]
     }
     return []
   }, [
@@ -2444,6 +2619,7 @@ export function JsonModeChat({ sessionId, worktreePath, mode = 'awake' }: JsonMo
     modelPickerTrigger,
     files,
     worktreeMentionTargets,
+    chatMentionTargets,
     draft,
     mentionDismissed,
     session?.slashCommands,
@@ -2547,7 +2723,7 @@ export function JsonModeChat({ sessionId, worktreePath, mode = 'awake' }: JsonMo
       // Replace `@<query>` with `@<filepath> ` so the user can keep
       // typing. The trailing space also closes the popover (whitespace
       // breaks the trigger).
-      replaceTriggerToken(mentionTrigger.start, `@${item.label} `)
+      replaceTriggerToken(mentionTrigger.start, `@${item.insertText ?? item.label} `)
     }
   }
 
@@ -2727,6 +2903,26 @@ export function JsonModeChat({ sessionId, worktreePath, mode = 'awake' }: JsonMo
   const busy = !!session?.busy
   const hasOutgoing = draft.trim().length > 0 || attachments.length > 0
   const permissionMode = session?.permissionMode ?? 'default'
+  const promptSuggestion = offeredPromptSuggestion({
+    suggestion: session?.promptSuggestion,
+    enabled: promptSuggestionsEnabled,
+    asleep: mode === 'asleep',
+    busy,
+    draft,
+    attachmentCount: attachments.length,
+    pendingApprovalCount: pending.length,
+    mentionPopoverOpen: mentionItems.length > 0
+  })
+
+  function acceptPromptSuggestion(text: string): void {
+    setDraft(text)
+    setCursorPos(text.length)
+    handleComposerActivity()
+    requestAnimationFrame(() => {
+      const el = textareaRef.current
+      if (el) el.setSelectionRange(text.length, text.length)
+    })
+  }
 
   function cyclePermissionMode(): void {
     // default → acceptEdits → plan → auto → default. Matches the order
@@ -2767,6 +2963,12 @@ export function JsonModeChat({ sessionId, worktreePath, mode = 'awake' }: JsonMo
         : state === 'exited'
           ? 'bg-danger'
           : 'bg-faint'
+
+  // Applied separately to the transcript, the auto-allow strip and the
+  // composer so they share one centred column while each scrolls or
+  // resizes on its own.
+  const columnClass =
+    jsonModeChatWidth === 'reading' ? 'w-full max-w-[var(--chat-column-max)] mx-auto' : ''
 
   return (
     <div
@@ -2897,190 +3099,176 @@ export function JsonModeChat({ sessionId, worktreePath, mode = 'awake' }: JsonMo
           </Tooltip>
         </div>
       )}
-      <div className="relative flex-1 min-h-0 flex flex-col">
-        <div className="absolute top-2 left-2 z-30 pointer-events-auto">
-          <FindOverlay controller={find} inputRef={findInputRef} />
-        </div>
-        <FindContext.Provider value={find.contextValue}>
-        <div
-          ref={scrollRef}
-          onScroll={onScroll}
-          tabIndex={0}
-          onKeyDown={(e) => {
-            // Escape parks focus here so bare-key hotkeys work; Enter puts
-            // it back in the composer. Guarded to the container itself so
-            // Enter on a focused button inside the transcript (Allow, Deny,
-            // a collapsed card) still activates that button.
-            if (e.key === 'Enter' && e.target === e.currentTarget) {
-              e.preventDefault()
-              textareaRef.current?.focus()
-            }
-          }}
-          // focus-visible, not focus: a click into the transcript to scroll
-          // or select text shouldn't draw a ring, but arriving here from
-          // Escape should — that's the moment the user needs to see that
-          // the composer no longer has the keystroke.
-          className="flex-1 overflow-y-auto overflow-x-hidden outline-none focus-visible:ring-1 focus-visible:ring-accent/40 focus-visible:ring-inset"
-          style={{ overflowAnchor: 'none' }}
-        >
-          {/* Stable wrapper so the auto-scroll ResizeObserver (mounted once
-              with empty deps) always has a firstElementChild to observe.
-              Without it, a fresh chat mounts with entriesHydrated=false and
-              the empty-state ternary returns null, leaving the scroll
-              container childless — the RO is never attached and streaming
-              tokens after entries hydrate don't snap to bottom. */}
-          <div className="min-h-full flex flex-col">
-          {entries.length === 0 && orphanApprovals.length === 0 && !busy ? (
-            // Empty-state is only safe to show once we've confirmed there's
-            // nothing to display. The wire snapshot ships entries stripped
-            // (entriesHydrated=false) and the lazy-fetch above seeds them
-            // shortly after mount — rendering the bright sparkle card in
-            // that window flashes loudly on tabs that actually have history.
-            // Render blank during the fetch; a spinner's appear-then-
-            // disappear would itself be a flash. A provider that loads
-            // history from the agent (Codex) takes seconds rather than a
-            // frame, so that case does get a quiet loading line.
-            historyPending ? (
-              <div className="flex-1 flex items-center justify-center gap-2 text-xs text-muted select-none">
-                <Loader2 className="icon-xs animate-spin" />
-                Loading conversation…
-              </div>
-            ) : entriesHydrated ? (
-              <div className="flex-1 flex flex-col items-center justify-center text-center px-4 select-none">
-                <div className="relative mb-6">
-                  <div
-                    className="absolute inset-0 rounded-full blur-2xl opacity-30 brand-gradient-bg"
-                    aria-hidden
-                  />
-                  <div className="relative w-16 h-16 rounded-full brand-gradient-bg flex items-center justify-center shadow-lg">
-                    <Sparkles className="w-[1.625rem] h-[1.625rem] text-white" />
+      <div className="flex-1 min-h-0 flex">
+        <div className="relative flex-1 min-w-0 flex flex-col">
+          <div className="absolute top-2 left-2 z-30 pointer-events-auto">
+            <FindOverlay controller={find} inputRef={findInputRef} />
+          </div>
+          <FindContext.Provider value={find.contextValue}>
+          <div
+            ref={scrollRef}
+            onScroll={onScroll}
+            tabIndex={0}
+            onKeyDown={(e) => {
+              // Escape parks focus here so bare-key hotkeys work; Enter puts
+              // it back in the composer. Guarded to the container itself so
+              // Enter on a focused button inside the transcript (Allow, Deny,
+              // a collapsed card) still activates that button.
+              if (e.key === 'Enter' && e.target === e.currentTarget) {
+                e.preventDefault()
+                textareaRef.current?.focus()
+              }
+            }}
+            // focus-visible, not focus: a click into the transcript to scroll
+            // or select text shouldn't draw a ring, but arriving here from
+            // Escape should — that's the moment the user needs to see that
+            // the composer no longer has the keystroke.
+            className="flex-1 overflow-y-auto overflow-x-hidden outline-none focus-visible:ring-1 focus-visible:ring-accent/40 focus-visible:ring-inset"
+            style={{ overflowAnchor: 'none' }}
+          >
+            {/* Stable wrapper so the auto-scroll ResizeObserver (mounted once
+                with empty deps) always has a firstElementChild to observe.
+                Without it, a fresh chat mounts with entriesHydrated=false and
+                the empty-state ternary returns null, leaving the scroll
+                container childless — the RO is never attached and streaming
+                tokens after entries hydrate don't snap to bottom. */}
+            <div className="min-h-full flex flex-col">
+            {entries.length === 0 && orphanApprovals.length === 0 && !busy ? (
+              // Empty-state is only safe to show once we've confirmed there's
+              // nothing to display. The wire snapshot ships entries stripped
+              // (entriesHydrated=false) and the lazy-fetch above seeds them
+              // shortly after mount — rendering the bright sparkle card in
+              // that window flashes loudly on tabs that actually have history.
+              // Render blank during the fetch; a spinner's appear-then-
+              // disappear would itself be a flash. A provider that loads
+              // history from the agent (Codex) takes seconds rather than a
+              // frame, so that case does get a quiet loading line.
+              historyPending ? (
+                <div className="flex-1 flex items-center justify-center gap-2 text-xs text-muted select-none">
+                  <Loader2 className="icon-xs animate-spin" />
+                  Loading conversation…
+                </div>
+              ) : entriesHydrated ? (
+                <div className="flex-1 flex flex-col items-center justify-center text-center px-4 select-none">
+                  <div className="relative mb-6">
+                    <div
+                      className="absolute inset-0 rounded-full blur-2xl opacity-30 brand-gradient-bg"
+                      aria-hidden
+                    />
+                    <div className="relative w-16 h-16 rounded-full brand-gradient-bg flex items-center justify-center shadow-lg">
+                      <Sparkles className="w-[1.625rem] h-[1.625rem] text-white" />
+                    </div>
                   </div>
+                  <h2 className="text-lg font-semibold brand-gradient-text">
+                    What are we going to build today?
+                  </h2>
+                  <p className="mt-2 text-xs text-muted">
+                    Send a message to get started.
+                  </p>
                 </div>
-                <h2 className="text-lg font-semibold brand-gradient-text">
-                  What are we going to build today?
-                </h2>
-                <p className="mt-2 text-xs text-muted">
-                  Send a message to get started.
-                </p>
-              </div>
-            ) : null
-          ) : (
-          <div className="px-4 py-3 space-y-3">
-            {hiddenEntryCount > 0 && (
-              <div className="flex items-center justify-center gap-2 pb-1">
-                <button
-                  onClick={() => showEarlierEntries(windowStep)}
-                  className="text-xs text-muted hover:text-fg border border-border hover:border-accent/40 rounded px-2 py-1 cursor-pointer"
-                >
-                  Show {Math.min(hiddenEntryCount, windowStep)} earlier{' '}
-                  {Math.min(hiddenEntryCount, windowStep) === 1
-                    ? 'message'
-                    : 'messages'}
-                </button>
-                {hiddenEntryCount > windowStep && (
+              ) : null
+            ) : (
+            <div className={`px-6 py-5 space-y-4 ${columnClass}`}>
+              {hiddenEntryCount > 0 && (
+                <div className="flex items-center justify-center gap-2 pb-1">
                   <button
-                    onClick={() => showEarlierEntries(hiddenEntryCount)}
-                    className="text-xs text-muted hover:text-fg cursor-pointer"
+                    onClick={() => showEarlierEntries(windowStep)}
+                    className="text-xs text-muted hover:text-fg border border-border hover:border-accent/40 rounded px-2 py-1 cursor-pointer"
                   >
-                    Show all ({hiddenEntryCount})
+                    Show {Math.min(hiddenEntryCount, windowStep)} earlier{' '}
+                    {Math.min(hiddenEntryCount, windowStep) === 1
+                      ? 'message'
+                      : 'messages'}
                   </button>
-                )}
-              </div>
+                  {hiddenEntryCount > windowStep && (
+                    <button
+                      onClick={() => showEarlierEntries(hiddenEntryCount)}
+                      className="text-xs text-muted hover:text-fg cursor-pointer"
+                    >
+                      Show all ({hiddenEntryCount})
+                    </button>
+                  )}
+                </div>
+              )}
+              {displayItems.map((d) =>
+                d.kind === 'turn' ? (
+                  <TurnGroup key={d.key} rows={d.rows} summary={d.summary}>
+                    {d.items.map(renderTranscriptItem)}
+                  </TurnGroup>
+                ) : (
+                  renderTranscriptItem(d)
+                )
+              )}
+              {orphanApprovals.map((a) => (
+                <JsonClaudeApprovalCard
+                  key={a.requestId}
+                  approval={a}
+                  onResolve={(result) => resolve(a.requestId, result)}
+                />
+              ))}
+              {(() => {
+                // In-chat "agent is working" indicator. Visible whenever the
+                // turn is in flight and no other UI element already signals
+                // progress. Suppressed while a text block is streaming (the
+                // partial entry's cursor is at the end of the text) or a
+                // tool_use block is on screen (its placeholder card signals
+                // the call is being prepared). The remaining gap cases — empty
+                // partial entry just after message_start, partial entry whose
+                // last block is a finalized thinking card waiting for the
+                // next content_block_start (e.g. the agent is about to emit
+                // a big tool call) — are exactly when nothing else moves on
+                // screen, so the spinner reassures the user the agent didn't
+                // freeze.
+                if (!busy) return null
+                const last = session?.entries[session.entries.length - 1]
+                const lastBlock = last?.kind === 'assistant' && last.blocks?.length
+                  ? last.blocks[last.blocks.length - 1]
+                  : null
+                const showWhileStreaming =
+                  last?.kind === 'assistant' && last.isPartial &&
+                  (lastBlock?.type === 'text' || lastBlock?.type === 'tool_use')
+                if (showWhileStreaming) return null
+                return (
+                  <div className="flex items-center gap-2 px-2 py-1 text-xs text-muted italic">
+                    <span className="json-claude-spinner" aria-label="working" />
+                    <span>thinking…</span>
+                  </div>
+                )
+              })()}
+            </div>
             )}
-            {groupedItems.map((g) => {
-              // Rewind is only meaningful on assistant rows — right-
-              // clicking a user bubble or any other kind of row falls
-              // through to the browser default. For ToolGroup the
-              // target is the first tool's parent assistant entry,
-              // which is exactly the entry to rewind to.
-              const targetEntryId = g.rows[0]?.entryId
-              const targetEntry = targetEntryId
-                ? entries[entryIndexById.get(targetEntryId) ?? -1]
-                : undefined
-              const onContextMenu =
-                hasMessageMenu && targetEntryId && targetEntry?.kind === 'assistant'
-                  ? (e: ReactMouseEvent): void => openRewindMenu(targetEntryId, e)
-                  : undefined
-              const isAnchor = targetEntryId != null && targetEntryId === lastUserEntryId
-              const anchorRef = isAnchor
-                ? (el: HTMLDivElement | null): void => {
-                    anchorPromptRef.current = el
-                  }
-                : undefined
-              return g.kind === 'single' ? (
-                <div key={g.key} ref={anchorRef} onContextMenu={onContextMenu}>
-                  {g.rows[0].node}
-                </div>
-              ) : (
-                <div key={g.key} ref={anchorRef} onContextMenu={onContextMenu}>
-                  <ToolGroup rows={g.rows} />
-                </div>
-              )
-            })}
-            {orphanApprovals.map((a) => (
-              <JsonClaudeApprovalCard
-                key={a.requestId}
-                approval={a}
-                onResolve={(result) => resolve(a.requestId, result)}
-              />
-            ))}
-            {(() => {
-              // In-chat "agent is working" indicator. Visible whenever the
-              // turn is in flight and no other UI element already signals
-              // progress. Suppressed while a text block is streaming (the
-              // partial entry's cursor is at the end of the text) or a
-              // tool_use block is on screen (its placeholder card signals
-              // the call is being prepared). The remaining gap cases — empty
-              // partial entry just after message_start, partial entry whose
-              // last block is a finalized thinking card waiting for the
-              // next content_block_start (e.g. the agent is about to emit
-              // a big tool call) — are exactly when nothing else moves on
-              // screen, so the spinner reassures the user the agent didn't
-              // freeze.
-              if (!busy) return null
-              const last = session?.entries[session.entries.length - 1]
-              const lastBlock = last?.kind === 'assistant' && last.blocks?.length
-                ? last.blocks[last.blocks.length - 1]
-                : null
-              const showWhileStreaming =
-                last?.kind === 'assistant' && last.isPartial &&
-                (lastBlock?.type === 'text' || lastBlock?.type === 'tool_use')
-              if (showWhileStreaming) return null
-              return (
-                <div className="flex items-center gap-2 px-2 py-1 text-xs text-muted italic">
-                  <span className="json-claude-spinner" aria-label="working" />
-                  <span>thinking…</span>
-                </div>
-              )
-            })()}
+            </div>
           </div>
+          </FindContext.Provider>
+          {showJumpToBottom && (
+            <button
+              onClick={jumpToBottom}
+              className="absolute right-4 bottom-4 z-10 px-3 py-1.5 rounded-full bg-accent text-white text-xs shadow-lg hover:bg-accent/90 cursor-pointer flex items-center gap-1.5"
+              title="Jump to bottom"
+            >
+              <ChevronDown className="icon-xs" />
+              <span>Jump to bottom</span>
+            </button>
           )}
-          </div>
+          {showJumpToPrompt && (
+            <button
+              onClick={jumpToPrompt}
+              className="absolute right-4 top-4 z-10 px-3 py-1.5 rounded-full bg-accent text-white text-xs shadow-lg hover:bg-accent/90 cursor-pointer flex items-center gap-1.5"
+              title="Jump to prompt"
+            >
+              <ChevronUp className="icon-xs" />
+              <span>Jump to prompt</span>
+            </button>
+          )}
         </div>
-        </FindContext.Provider>
-        {showJumpToBottom && (
-          <button
-            onClick={jumpToBottom}
-            className="absolute right-4 bottom-4 z-10 px-3 py-1.5 rounded-full bg-accent text-white text-xs shadow-lg hover:bg-accent/90 cursor-pointer flex items-center gap-1.5"
-            title="Jump to bottom"
-          >
-            <ChevronDown className="icon-xs" />
-            <span>Jump to bottom</span>
-          </button>
-        )}
-        {showJumpToPrompt && (
-          <button
-            onClick={jumpToPrompt}
-            className="absolute right-4 top-4 z-10 px-3 py-1.5 rounded-full bg-accent text-white text-xs shadow-lg hover:bg-accent/90 cursor-pointer flex items-center gap-1.5"
-            title="Jump to prompt"
-          >
-            <ChevronUp className="icon-xs" />
-            <span>Jump to prompt</span>
-          </button>
-        )}
+        <ChatAgentColumn
+          sessionId={sessionId}
+          active={showSubagents && mode === 'awake'}
+          chipSlot={subagentChipSlot}
+        />
       </div>
       {session && session.sessionToolApprovals.length > 0 && (
-        <div className="shrink-0 border-t border-border bg-panel/40 px-3 py-1 flex items-center gap-2 text-xs text-muted">
+        <div className={`shrink-0 px-6 pt-1 flex items-center gap-2 text-xs text-muted ${columnClass}`}>
           <span className="opacity-70">auto-allowing:</span>
           <span className="font-mono truncate">
             {session.sessionToolApprovals.join(', ')}
@@ -3104,7 +3292,7 @@ export function JsonModeChat({ sessionId, worktreePath, mode = 'awake' }: JsonMo
           onDoubleClick={resetComposerHeight}
           title="Drag to resize the prompt · double-click to reset"
         />
-        <div className="p-2">
+        <div className={`px-4 pt-2 pb-3 ${columnClass}`}>
         <div className="relative rounded-md border border-border bg-panel focus-within:border-accent transition-colors">
           {mentionItems.length > 0 && (
             <JsonModeMentionPopover
@@ -3152,6 +3340,7 @@ export function JsonModeChat({ sessionId, worktreePath, mode = 'awake' }: JsonMo
               })}
             </div>
           )}
+          <div className="relative">
           <textarea
             ref={textareaRef}
             value={draft}
@@ -3208,6 +3397,12 @@ export function JsonModeChat({ sessionId, worktreePath, mode = 'awake' }: JsonMo
                   return
                 }
               }
+              // After the mention block on purpose: an open popover owns Tab.
+              if (promptSuggestion && isPromptSuggestionAcceptKey(e)) {
+                e.preventDefault()
+                acceptPromptSuggestion(promptSuggestion)
+                return
+              }
               if (e.key === 'Escape') {
                 // Leave the composer. Global hotkeys bound to a bare key
                 // (approve = "a") are suppressed while an editable element
@@ -3248,7 +3443,12 @@ export function JsonModeChat({ sessionId, worktreePath, mode = 'awake' }: JsonMo
             placeholder={
               mode === 'asleep'
                 ? 'Type to wake this session…'
-                : composerPlaceholder
+                : promptSuggestion
+                  ? ''
+                  : composerPlaceholder
+            }
+            aria-description={
+              promptSuggestion ? 'Suggested reply. Press Tab to use it.' : undefined
             }
             // text-base (16px) below sm: prevents iOS Safari from zooming
             // the viewport when the textarea takes focus. text-sm on
@@ -3269,6 +3469,40 @@ export function JsonModeChat({ sessionId, worktreePath, mode = 'awake' }: JsonMo
             // textarea, kicking the user out mid-keystroke. send() guards
             // the actual "no live subprocess" case.
           />
+          {promptSuggestion && (
+            // Ghost text drawn over the empty textarea rather than in its
+            // placeholder, so the hint can carry a styled key. Same padding
+            // and text classes as the textarea keep it aligned. One line,
+            // truncated, so a long suggestion can't push the hint out of a
+            // two-row composer; Tab inserts the full text anyway.
+            //
+            // Only the hint is a tap/click target, on touch too: tapping
+            // into the empty composer to type your own reply is the most
+            // common action there, so it must still just focus the box.
+            <div className="pointer-events-none absolute inset-0 overflow-hidden px-2.5 pt-2 pb-1 text-base sm:text-sm text-faint flex items-start gap-1">
+              <span aria-hidden className="min-w-0 truncate">
+                {promptSuggestion}
+              </span>
+              <button
+                type="button"
+                // Out of the tab order: from the textarea, Tab itself accepts.
+                tabIndex={-1}
+                aria-label="Accept suggested reply"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => {
+                  acceptPromptSuggestion(promptSuggestion)
+                  textareaRef.current?.focus()
+                }}
+                className="pointer-events-auto shrink-0 whitespace-nowrap cursor-pointer hover:text-muted rounded pointer-coarse:-my-1 pointer-coarse:px-1.5 pointer-coarse:py-1 pointer-coarse:border pointer-coarse:border-border"
+              >
+                <span className="pointer-coarse:hidden">
+                  (<kbd className="font-sans px-1 rounded border border-border">Tab</kbd> to accept suggestion)
+                </span>
+                <span className="hidden pointer-coarse:inline">Tap to accept suggestion</span>
+              </button>
+            </div>
+          )}
+          </div>
           <div className="flex items-center gap-2 px-2 pb-1.5 pt-0.5">
             <div
               className="flex items-center gap-1.5 text-xs text-muted"
@@ -3286,6 +3520,7 @@ export function JsonModeChat({ sessionId, worktreePath, mode = 'awake' }: JsonMo
                 {modeBadgeLabel}
               </button>
             )}
+            <span ref={setSubagentChipSlot} className="contents" />
             <div className="flex-1" />
             {busy && (
               <button

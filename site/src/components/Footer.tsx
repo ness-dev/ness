@@ -6,7 +6,7 @@ export function Footer() {
           <img src="/icon.png" alt="" className="w-5 h-5 rounded" />
           <span>Ness · Open source · MIT</span>
         </div>
-        <div className="flex items-center gap-6">
+        <div className="flex flex-wrap items-center justify-center gap-x-6 gap-y-2">
           <a
             href="https://github.com/ness-dev/ness"
             className="hover:text-ink-300 transition-colors"
@@ -27,6 +27,9 @@ export function Footer() {
             className="hover:text-ink-300 transition-colors"
           >
             Downloads
+          </a>
+          <a href="/privacy.html" className="hover:text-ink-300 transition-colors">
+            Privacy
           </a>
         </div>
       </div>

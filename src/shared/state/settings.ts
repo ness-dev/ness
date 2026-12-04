@@ -26,6 +26,10 @@ export type SidebarDensity = 'compact' | 'comfy'
 /** Which sidebar worktree rows list their tabs as nested child rows. */
 export type SidebarTabsExpansion = 'never' | 'selected' | 'all'
 
+/** How tall each project's row is in the sidebar. `compact` is a single
+ *  slim line, and main's chats only list under it while you're on main. */
+export type SidebarProjectRows = 'full' | 'compact'
+
 /** Per-item toggles for the sidebar row's detail cluster. Each `true`
  *  means the item shows when it has data to show (e.g. `assignee` only
  *  renders when a PR actually has an assignee). Set to `false` to hide
@@ -86,6 +90,12 @@ export type BrowserToolsMode = 'view' | 'full'
 
 export type JsonModeChatDensity = 'compact' | 'comfy'
 
+export type JsonModeChatWidth = 'reading' | 'full'
+
+/** Whether a Chat tab's Subagents column starts open or as its composer
+ *  chip. Only the default — a per-session open/close choice still wins. */
+export type SubagentsColumnDefault = 'expanded' | 'collapsed'
+
 /** Five-step UI density. Controls the root `html` font-size so every
  *  `rem`-based unit (and therefore the entire `text-xs` / `text-sm` /
  *  `text-base` / `text-lg` scale and every `w-N` / `h-N` icon) shifts
@@ -145,6 +155,11 @@ export interface CustomTheme {
    *  doesn't enforce which keys are present — apply just sets whichever
    *  are listed. */
   colors: Record<string, string>
+  /** Built-in theme id whose `[data-theme]` block the colours layer over,
+   *  supplying every key the theme doesn't set (plus syntax and terminal
+   *  palettes). Ignored unless it names a built-in of the same mode. Absent
+   *  ⇒ CUSTOM_THEME_BASE for the mode. */
+  base?: string
 }
 
 /** Shared empty-array reference so the initial reducer and "no themes on
@@ -157,8 +172,18 @@ export const EMPTY_CUSTOM_THEMES: CustomTheme[] = []
  *  matches the default so don't persist it" guard, and the fallback
  *  `[data-theme]` selector for partial custom themes. Kept in shared so
  *  main and renderer agree without crossing the import boundary. */
-export const DEFAULT_LIGHT_THEME = 'solarized-light'
+export const DEFAULT_LIGHT_THEME = 'light'
 export const DEFAULT_DARK_THEME = 'dark'
+
+/** Base for a custom theme that doesn't name one. Deliberately not the
+ *  per-mode default: light custom themes written before `base` existed
+ *  were tuned on top of Solarized Light (the old default), so moving the
+ *  default to 'light' must not repaint their unset keys. New themes can opt
+ *  into anything via `base` ("Copy JSON" writes it). */
+export const CUSTOM_THEME_BASE: Record<'light' | 'dark', string> = {
+  light: 'solarized-light',
+  dark: 'dark'
+}
 
 /** Default for `jsonModeTranscriptWindow`. Sized so a normal session never
  *  hits the window at all. */
@@ -283,10 +308,10 @@ Do not change any code — you share this checkout with the author.`
  *  hamburger buttons are never in this map — the former is unhidable, the
  *  latter is the hamburger itself. */
 export type BottomIconKey =
-  | 'commandCenter'
   | 'newProject'
   | 'addRepo'
   | 'activity'
+  | 'subscriptionGraph'
   | 'myWeek'
   | 'hotkeys'
   | 'reportIssue'
@@ -296,10 +321,10 @@ export type BottomIconKey =
 /** All bottom-icon keys in default render order. Consumers iterate this and
  *  filter out anything present-and-true in `hiddenBottomIcons`. */
 export const BOTTOM_ICON_KEYS: readonly BottomIconKey[] = [
-  'commandCenter',
   'newProject',
   'addRepo',
   'activity',
+  'subscriptionGraph',
   'myWeek',
   'hotkeys',
   'reportIssue',
@@ -331,6 +356,9 @@ export interface SettingsState {
   codexEnvVars: Record<string, string>
   cursorEnvVars: Record<string, string>
   harnessMcpEnabled: boolean
+  /** Chat tabs pass --prompt-suggestions so Claude offers a predicted next
+   *  prompt after each turn, shown as ghost text in the empty composer. */
+  promptSuggestionsEnabled: boolean
   nameClaudeSessions: boolean
   terminalFontFamily: string
   terminalFontSize: number
@@ -349,6 +377,7 @@ export interface SettingsState {
   sidebarDensity: SidebarDensity
   sidebarDetails: SidebarDetailPrefsByMode
   sidebarTabsExpansion: SidebarTabsExpansion
+  sidebarProjectRows: SidebarProjectRows
   /** Set once the user dismisses the starter-task cards on the New
    *  worktree screen. One-way — there is no UI to bring them back, which
    *  is the point of a "don't show me this again" affordance. */
@@ -392,17 +421,36 @@ export interface SettingsState {
   browserToolsEnabled: boolean
   browserToolsMode: BrowserToolsMode
   /** Whether a chat can be forked into a new worktree — both the Chat tab
-   *  menu action and the create_worktree MCP parameter. Off by default, and
+   *  menu action and the create_worktree MCP parameter. On by default;
    *  off hides the feature rather than merely rejecting it, so agents aren't
    *  told about an option that will fail. */
   conversationForkEnabled: boolean
   /** When true, agents get the `send_message` MCP tool and can deliver a
    *  message into another worktree's chat — the one capability that
-   *  deliberately crosses the worktree boundary. Default off. */
+   *  deliberately crosses the worktree boundary. Default on. */
   worktreeMessagingEnabled: boolean
+  /** Show loch's per-line conversation blame in the file viewer's gutter,
+   *  with an action to open a Chat on a fork of the conversation that wrote
+   *  a line. Without loch (on PATH, or the copy Ness installs on opt-in) the
+   *  gutter is simply empty, which is why this defaults ON — it's read-only
+   *  and costs nothing where loch isn't set up. Recording is the separate,
+   *  opt-in part. */
+  lochBlameEnabled: boolean
+  /** Repo roots the user has explicitly opted in to loch recording: Ness
+   *  installs loch's hooks into every worktree of these repos. Separate from
+   *  `lochBlameEnabled`, which only governs showing blame that exists. */
+  lochRecordingRepos: string[]
+  /** Repo roots whose sidebar "Install history tracking" prompt the user
+   *  closed. A preference, so it's persisted and shared across clients. */
+  lochPromptDismissedRepos: string[]
+  /** Standing answer to "record history in repos I add?", asked once in
+   *  onboarding and editable in Settings. `true` turns recording on for
+   *  each repo added from then on; `null` means never asked (every existing
+   *  user), which behaves like `false`: the sidebar prompt asks per repo. */
+  lochRecordNewRepos: boolean | null
   /** Whether agents get the `set_tab_name` MCP tool and the system-prompt
-   *  guidance to keep their tab name current. Default ON — unlike the
-   *  experimental toggles this gates a cosmetic, reversible action. Off
+   *  guidance to keep their tab name current. Default ON — it gates a
+   *  cosmetic, reversible action. Off
    *  hides the tool and strips the guidance rather than rejecting the
    *  call, so an agent isn't told about something that will fail. The
    *  user's own rename (double-click / Cmd+L / context menu) is never
@@ -438,6 +486,13 @@ export interface SettingsState {
    *  radius for newcomers / screen-sharing. Wired via CSS variables on
    *  the chat root, so it's a pure styling switch. */
   jsonModeChatDensity: JsonModeChatDensity
+  /** 'full' (default) lets the chat transcript and composer span the
+   *  whole pane; 'reading' caps them at a comfortable line length,
+   *  centred. */
+  jsonModeChatWidth: JsonModeChatWidth
+  /** How the Subagents column starts in a session the user hasn't opened
+   *  or closed it in. */
+  subagentsColumnDefault: SubagentsColumnDefault
   /** Global UI density. Maps to a root `html` font-size — see SCALES. */
   uiScale: UiScale
   /** Id of the active Nessie colour preset — the app's primary colour.
@@ -453,6 +508,9 @@ export interface SettingsState {
    *  pinned to the top of the viewport instead, and a "Jump to prompt"
    *  button surfaces when the anchor scrolls off the top. */
   autoScrollToBottom: boolean
+  /** When true (default), a finished chat turn folds everything between
+   *  the prompt and the final answer into one summary strip. */
+  collapseFinishedTurns: boolean
   /** Permission mode applied to a freshly-spawned json-mode session.
    *  Existing sessions keep whatever mode they were in (set via the
    *  statusline picker). Default 'acceptEdits' so first-time users
@@ -498,6 +556,10 @@ export interface SettingsState {
    *  the feed contents. Set by the "Hide all announcements" action and
    *  cleared only by the user. */
   announcementsMuted: boolean
+  /** Epoch ms of this install's first launch; announcements published at
+   *  or before it are hidden. 0 for installs that predate the field, so
+   *  they see everything. Seeded once at boot and never changes. */
+  firstLaunchAt: number
   /** When true, PRs that have you as a requested reviewer (across every
    *  repo added to Ness) show up as phantom entries in the sidebar's
    *  Reviewing group — click one and it opens the "new worktree from PR"
@@ -517,6 +579,11 @@ export interface SettingsState {
   reviewModel: string
   /** Instructions handed to a reviewer. See DEFAULT_REVIEW_PROMPT. */
   reviewPrompt: string
+  /** Master switch for agent-run reviews: the request_review MCP tool,
+   *  the "Request AI review" button and the CI-green spawner. Off by
+   *  default — each review starts another agent. The Review tab and its
+   *  comment tools work regardless; they serve human reviews too. */
+  agentReviewsEnabled: boolean
   /** Open a reviewer Chat tab automatically when a worktree's PR checks
    *  go green. Off by default — it spawns an agent on its own. */
   autoReviewOnGreenCi: boolean
@@ -536,6 +603,14 @@ export interface SettingsState {
    *  at read time (so adding a new icon to the codebase just shows up on the
    *  end). Managed via up/down chevrons in the hamburger dropdown. */
   bottomIconOrder: BottomIconKey[]
+  /** User's drag order for sidebar projects, as section scope keys (the
+   *  repo root, or `repo:<key>` for a section merged across hosts).
+   *  Client-owned rather than a reorder of `worktrees.repoRoots`, because
+   *  fleet view interleaves several backends' repos and merges same-repo
+   *  roots into one section — an order no single backend's list can hold.
+   *  Sections not listed keep their default order after the listed ones;
+   *  stale keys are harmless and ignored (see `applyProjectOrder`). */
+  sidebarProjectOrder: string[]
 }
 
 export type SettingsEvent =
@@ -553,6 +628,7 @@ export type SettingsEvent =
   | { type: 'settings/codexEnvVarsChanged'; payload: Record<string, string> }
   | { type: 'settings/cursorEnvVarsChanged'; payload: Record<string, string> }
   | { type: 'settings/harnessMcpEnabledChanged'; payload: boolean }
+  | { type: 'settings/promptSuggestionsEnabledChanged'; payload: boolean }
   | { type: 'settings/nameClaudeSessionsChanged'; payload: boolean }
   | { type: 'settings/terminalFontFamilyChanged'; payload: string }
   | { type: 'settings/terminalFontSizeChanged'; payload: number }
@@ -563,6 +639,7 @@ export type SettingsEvent =
   | { type: 'settings/mergeStrategyChanged'; payload: MergeStrategy }
   | { type: 'settings/sidebarDensityChanged'; payload: SidebarDensity }
   | { type: 'settings/sidebarTabsExpansionChanged'; payload: SidebarTabsExpansion }
+  | { type: 'settings/sidebarProjectRowsChanged'; payload: SidebarProjectRows }
   | { type: 'settings/sidebarDetailsChanged'; payload: SidebarDetailPrefsByMode }
   | { type: 'settings/newWorktreeAdvancedOpenChanged'; payload: boolean }
   | { type: 'settings/starterTasksDismissedChanged'; payload: boolean }
@@ -588,6 +665,10 @@ export type SettingsEvent =
   | { type: 'settings/conversationForkEnabledChanged'; payload: boolean }
   | { type: 'settings/browserToolsModeChanged'; payload: BrowserToolsMode }
   | { type: 'settings/worktreeMessagingEnabledChanged'; payload: boolean }
+  | { type: 'settings/lochBlameEnabledChanged'; payload: boolean }
+  | { type: 'settings/lochRecordingReposChanged'; payload: string[] }
+  | { type: 'settings/lochPromptDismissedReposChanged'; payload: string[] }
+  | { type: 'settings/lochRecordNewReposChanged'; payload: boolean | null }
   | { type: 'settings/agentTabNamingEnabledChanged'; payload: boolean }
   | { type: 'settings/defaultClaudeTabTypeChanged'; payload: 'xterm' | 'json' }
   | { type: 'settings/chatPromotionDismissedChanged'; payload: boolean }
@@ -595,10 +676,13 @@ export type SettingsEvent =
   | { type: 'settings/autoApproveSteerInstructionsChanged'; payload: string }
   | { type: 'settings/useSystemClaudeForJsonModeChanged'; payload: boolean }
   | { type: 'settings/jsonModeChatDensityChanged'; payload: JsonModeChatDensity }
+  | { type: 'settings/jsonModeChatWidthChanged'; payload: JsonModeChatWidth }
+  | { type: 'settings/subagentsColumnDefaultChanged'; payload: SubagentsColumnDefault }
   | { type: 'settings/uiScaleChanged'; payload: UiScale }
   | { type: 'settings/nessieColorChanged'; payload: string }
   | { type: 'settings/jsonModeSendOnEnterChanged'; payload: boolean }
   | { type: 'settings/autoScrollToBottomChanged'; payload: boolean }
+  | { type: 'settings/collapseFinishedTurnsChanged'; payload: boolean }
   | {
       type: 'settings/jsonModeDefaultPermissionModeChanged'
       payload: JsonClaudePermissionMode
@@ -617,10 +701,12 @@ export type SettingsEvent =
   | { type: 'settings/reviewAgentChanged'; payload: ReviewAgentChoice }
   | { type: 'settings/reviewModelChanged'; payload: string }
   | { type: 'settings/reviewPromptChanged'; payload: string }
+  | { type: 'settings/agentReviewsEnabledChanged'; payload: boolean }
   | { type: 'settings/autoReviewOnGreenCiChanged'; payload: boolean }
   | { type: 'settings/preventSleepUntilChanged'; payload: number | null }
   | { type: 'settings/hiddenBottomIconsChanged'; payload: HiddenBottomIcons }
   | { type: 'settings/bottomIconOrderChanged'; payload: BottomIconKey[] }
+  | { type: 'settings/sidebarProjectOrderChanged'; payload: string[] }
 
 // Client-side placeholder. Real values are seeded in the main-process Store
 // constructor from the on-disk config and secrets.
@@ -639,6 +725,7 @@ export const initialSettings: SettingsState = {
   codexEnvVars: {},
   cursorEnvVars: {},
   harnessMcpEnabled: true,
+  promptSuggestionsEnabled: false,
   nameClaudeSessions: false,
   terminalFontFamily: '',
   terminalFontSize: 13,
@@ -650,6 +737,7 @@ export const initialSettings: SettingsState = {
   sidebarDensity: 'comfy',
   sidebarDetails: DEFAULT_SIDEBAR_DETAILS,
   sidebarTabsExpansion: 'selected',
+  sidebarProjectRows: 'full',
   newWorktreeAdvancedOpen: false,
   starterTasksDismissed: false,
   claudeModel: null,
@@ -671,20 +759,27 @@ export const initialSettings: SettingsState = {
   wsTransportPort: 37291,
   wsTransportHost: '127.0.0.1',
   browserToolsEnabled: true,
-  conversationForkEnabled: false,
+  conversationForkEnabled: true,
   browserToolsMode: 'full',
-  worktreeMessagingEnabled: false,
+  worktreeMessagingEnabled: true,
+  lochBlameEnabled: true,
+  lochRecordingRepos: [],
+  lochPromptDismissedRepos: [],
+  lochRecordNewRepos: null,
   agentTabNamingEnabled: true,
   defaultClaudeTabType: 'xterm',
   chatPromotionDismissed: false,
-  autoApprovePermissions: false,
+  autoApprovePermissions: true,
   autoApproveSteerInstructions: '',
   useSystemClaudeForJsonMode: false,
   jsonModeChatDensity: 'compact',
+  jsonModeChatWidth: 'full',
+  subagentsColumnDefault: 'expanded',
   uiScale: 'small',
   nessieColor: DEFAULT_NESSIE_COLOR,
   jsonModeSendOnEnter: false,
   autoScrollToBottom: true,
+  collapseFinishedTurns: true,
   jsonModeDefaultPermissionMode: 'acceptEdits',
   jsonModeTranscriptWindow: DEFAULT_JSON_MODE_TRANSCRIPT_WINDOW,
   autoSleepMinutes: 30,
@@ -694,16 +789,19 @@ export const initialSettings: SettingsState = {
   prReviewPrompt: DEFAULT_PR_REVIEW_PROMPT,
   dismissedAnnouncementIds: [],
   announcementsMuted: false,
+  firstLaunchAt: 0,
   showAssignedPRs: false,
   preventSleepMode: 'off',
   agentReviewDelivery: 'draft',
   reviewAgent: 'inherit',
   reviewModel: '',
   reviewPrompt: DEFAULT_REVIEW_PROMPT,
+  agentReviewsEnabled: false,
   autoReviewOnGreenCi: false,
   preventSleepUntil: null,
   hiddenBottomIcons: {},
-  bottomIconOrder: [...BOTTOM_ICON_KEYS]
+  bottomIconOrder: [...BOTTOM_ICON_KEYS],
+  sidebarProjectOrder: []
 }
 
 /** Read helper: return the user's stored order with any missing keys
@@ -755,7 +853,7 @@ function patchOverrides(
  *  window (quit confirmation, the auto-updater), and a field with no
  *  main-side reader at all is pure renderer presentation. Both are
  *  client-owned. Anything a backend module acts on — `claude-launch`,
- *  `auto-sleep-monitor`, `pr-poller`, `ci-notifier`, `wake-lock-controller`
+ *  `auto-sleep-monitor`, `pr-poller`, `worktree-subscriptions`, `wake-lock-controller`
  *  — stays workspace-owned, because the box doing the work is the one
  *  that has to obey it.
  *
@@ -771,7 +869,7 @@ function patchOverrides(
  *      whichever token that backend resolved.
  *    - `wsTransport*` — that backend's own listener config. Overwriting
  *      it from the client could tear down the connection in use.
- *    - `dismissedAnnouncementIds` / `announcementsMuted` — entangled
+ *    - `dismissedAnnouncementIds` / `announcementsMuted` / `firstLaunchAt` — entangled
  *      with the per-backend `announcements` slice they filter; moving
  *      one without the other just relocates the inconsistency. */
 export const CLIENT_OWNED_SETTING_KEYS = [
@@ -785,6 +883,7 @@ export const CLIENT_OWNED_SETTING_KEYS = [
   'sidebarDensity',
   'sidebarDetails',
   'sidebarTabsExpansion',
+  'sidebarProjectRows',
   'starterTasksDismissed',
   'newWorktreeAdvancedOpen',
   'autoUpdateEnabled',
@@ -794,15 +893,19 @@ export const CLIENT_OWNED_SETTING_KEYS = [
   'defaultClaudeTabType',
   'chatPromotionDismissed',
   'jsonModeChatDensity',
+  'jsonModeChatWidth',
+  'subagentsColumnDefault',
   'uiScale',
   'nessieColor',
   'jsonModeSendOnEnter',
   'autoScrollToBottom',
+  'collapseFinishedTurns',
   'jsonModeDefaultPermissionMode',
   'jsonModeTranscriptWindow',
   'snoozeDefaultDays',
   'hiddenBottomIcons',
-  'bottomIconOrder'
+  'bottomIconOrder',
+  'sidebarProjectOrder'
 ] as const satisfies readonly (keyof SettingsState)[]
 
 /** The `config:*` transport channels that mutate (or probe for) a
@@ -835,6 +938,7 @@ export const CLIENT_OWNED_CONFIG_CHANNELS: ReadonlySet<string> = new Set([
   'config:setSidebarDensity',
   'config:setSidebarDetails',
   'config:setSidebarTabsExpansion',
+  'config:setSidebarProjectRows',
   'config:setStarterTasksDismissed',
   'config:setNewWorktreeAdvancedOpen',
   'config:setAutoUpdateEnabled',
@@ -844,15 +948,19 @@ export const CLIENT_OWNED_CONFIG_CHANNELS: ReadonlySet<string> = new Set([
   'config:setDefaultClaudeTabType',
   'config:setChatPromotionDismissed',
   'config:setJsonModeChatDensity',
+  'config:setJsonModeChatWidth',
+  'config:setSubagentsColumnDefault',
   'config:setUiScale',
   'config:setNessieColor',
   'config:setJsonModeSendOnEnter',
   'config:setAutoScrollToBottom',
+  'config:setCollapseFinishedTurns',
   'config:setJsonModeDefaultPermissionMode',
   'config:setJsonModeTranscriptWindow',
   'config:setSnoozeDefaultDays',
   'config:setHiddenBottomIcons',
   'config:setBottomIconOrder',
+  'config:setSidebarProjectOrder',
   'config:setLastEffectiveAppBg'
 ])
 
@@ -911,6 +1019,8 @@ export function settingsReducer(state: SettingsState, event: SettingsEvent): Set
       return { ...state, cursorEnvVars: event.payload }
     case 'settings/harnessMcpEnabledChanged':
       return { ...state, harnessMcpEnabled: event.payload }
+    case 'settings/promptSuggestionsEnabledChanged':
+      return { ...state, promptSuggestionsEnabled: event.payload }
     case 'settings/nameClaudeSessionsChanged':
       return { ...state, nameClaudeSessions: event.payload }
     case 'settings/terminalFontFamilyChanged':
@@ -935,6 +1045,8 @@ export function settingsReducer(state: SettingsState, event: SettingsEvent): Set
       return { ...state, sidebarDensity: event.payload }
     case 'settings/sidebarTabsExpansionChanged':
       return { ...state, sidebarTabsExpansion: event.payload }
+    case 'settings/sidebarProjectRowsChanged':
+      return { ...state, sidebarProjectRows: event.payload }
     case 'settings/sidebarDetailsChanged':
       return { ...state, sidebarDetails: event.payload }
     case 'settings/newWorktreeAdvancedOpenChanged':
@@ -985,6 +1097,14 @@ export function settingsReducer(state: SettingsState, event: SettingsEvent): Set
       return { ...state, browserToolsMode: event.payload }
     case 'settings/worktreeMessagingEnabledChanged':
       return { ...state, worktreeMessagingEnabled: event.payload }
+    case 'settings/lochBlameEnabledChanged':
+      return { ...state, lochBlameEnabled: event.payload }
+    case 'settings/lochRecordingReposChanged':
+      return { ...state, lochRecordingRepos: event.payload }
+    case 'settings/lochPromptDismissedReposChanged':
+      return { ...state, lochPromptDismissedRepos: event.payload }
+    case 'settings/lochRecordNewReposChanged':
+      return { ...state, lochRecordNewRepos: event.payload }
     case 'settings/agentTabNamingEnabledChanged':
       return { ...state, agentTabNamingEnabled: event.payload }
     case 'settings/defaultClaudeTabTypeChanged':
@@ -999,6 +1119,10 @@ export function settingsReducer(state: SettingsState, event: SettingsEvent): Set
       return { ...state, useSystemClaudeForJsonMode: event.payload }
     case 'settings/jsonModeChatDensityChanged':
       return { ...state, jsonModeChatDensity: event.payload }
+    case 'settings/jsonModeChatWidthChanged':
+      return { ...state, jsonModeChatWidth: event.payload }
+    case 'settings/subagentsColumnDefaultChanged':
+      return { ...state, subagentsColumnDefault: event.payload }
     case 'settings/uiScaleChanged':
       return { ...state, uiScale: event.payload }
     case 'settings/nessieColorChanged':
@@ -1007,6 +1131,8 @@ export function settingsReducer(state: SettingsState, event: SettingsEvent): Set
       return { ...state, jsonModeSendOnEnter: event.payload }
     case 'settings/autoScrollToBottomChanged':
       return { ...state, autoScrollToBottom: event.payload }
+    case 'settings/collapseFinishedTurnsChanged':
+      return { ...state, collapseFinishedTurns: event.payload }
     case 'settings/jsonModeDefaultPermissionModeChanged':
       return { ...state, jsonModeDefaultPermissionMode: event.payload }
     case 'settings/jsonModeTranscriptWindowChanged':
@@ -1034,6 +1160,10 @@ export function settingsReducer(state: SettingsState, event: SettingsEvent): Set
       return { ...state, showAssignedPRs: event.payload }
     case 'settings/preventSleepModeChanged':
       return { ...state, preventSleepMode: event.payload }
+    case 'settings/agentReviewsEnabledChanged':
+      return state.agentReviewsEnabled === event.payload
+        ? state
+        : { ...state, agentReviewsEnabled: event.payload }
     case 'settings/autoReviewOnGreenCiChanged':
       return state.autoReviewOnGreenCi === event.payload
         ? state
@@ -1054,6 +1184,8 @@ export function settingsReducer(state: SettingsState, event: SettingsEvent): Set
       return { ...state, hiddenBottomIcons: event.payload }
     case 'settings/bottomIconOrderChanged':
       return { ...state, bottomIconOrder: event.payload }
+    case 'settings/sidebarProjectOrderChanged':
+      return { ...state, sidebarProjectOrder: event.payload }
     default: {
       const _exhaustive: never = event
       void _exhaustive

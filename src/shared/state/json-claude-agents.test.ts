@@ -124,6 +124,67 @@ describe('collectAgents', () => {
     expect(agents[0].status).toBe('interrupted')
   })
 
+  it('carries the launch prompt alongside the short description', () => {
+    const e = launch('t1', 'Audit auth')
+    e.blocks![0].input = { description: 'Audit auth', prompt: 'Read src/auth and list risks.' }
+    const [agent] = collectAgents(session([e]))
+    expect(agent.description).toBe('Audit auth')
+    expect(agent.prompt).toBe('Read src/auth and list risks.')
+  })
+
+  it('keeps an unrecorded agent from an earlier turn interrupted when a new turn starts', () => {
+    const userTurn: JsonClaudeChatEntry = {
+      entryId: 'u2',
+      kind: 'user',
+      timestamp: 5000,
+      text: 'next'
+    }
+    const agents = collectAgents(
+      session(
+        [launch('t1', 'Old turn', { at: 1000 }), userTurn, launch('t2', 'This turn', { at: 6000 })],
+        { turnStartedAt: 5000 }
+      )
+    )
+    const byId = Object.fromEntries(agents.map((a) => [a.toolUseId, a.status]))
+    expect(byId).toEqual({ t1: 'interrupted', t2: 'running' })
+  })
+
+  it('keeps an agent running when a mid-turn message is delivered after its launch', () => {
+    // Delivered interjection: isQueued has already cleared, but the turn
+    // that launched t1 is still the current one.
+    const interjection: JsonClaudeChatEntry = {
+      entryId: 'u2',
+      kind: 'user',
+      timestamp: 5000,
+      text: 'also check X'
+    }
+    const agents = collectAgents(
+      session(
+        [
+          { entryId: 'u1', kind: 'user', timestamp: 1, text: 'go' },
+          launch('t1', 'Current', { at: 1000 }),
+          interjection
+        ],
+        { turnStartedAt: 1 }
+      )
+    )
+    expect(agents[0].status).toBe('running')
+  })
+
+  it('holds the boundary when the entry it was taken from has been removed', () => {
+    // Cancelled queued message / rewind / reseed: the entry that stamped
+    // the boundary is gone, but earlier-turn agents must stay settled.
+    const agents = collectAgents(
+      session([launch('t1', 'Old turn', { at: 1000 })], { turnStartedAt: 5000 })
+    )
+    expect(agents[0].status).toBe('interrupted')
+  })
+
+  it('falls back to busy when no turn has started since the session loaded', () => {
+    const agents = collectAgents(session([launch('t1', 'Seeded')]))
+    expect(agents[0].status).toBe('running')
+  })
+
   it('matches the legacy Task tool name as well as Agent', () => {
     const agents = collectAgents(
       session([launch('t1', 'Legacy', { name: 'Task' })])
@@ -415,6 +476,88 @@ describe('collectAgents', () => {
     expect(agents.find((a) => a.toolUseId === 't1')!.hasPendingApproval).toBe(
       true
     )
+  })
+
+  it('does not reuse a settled summary once a resume makes it run again', () => {
+    const bg = (status: 'running' | 'completed', startedAt: number, completedAt?: number) => ({
+      t1: {
+        agentId: 'a1',
+        toolUseId: 't1',
+        description: 'Bg',
+        status,
+        startedAt,
+        ...(completedAt !== undefined ? { completedAt } : {})
+      }
+    })
+    const before = [
+      launch('t1', 'Bg', { background: true }),
+      childWork('t1', [{ type: 'text', text: 'hi' }], 1500, 'c1'),
+      toolResult('t1', 'hi')
+    ]
+    const settled = collectAgents(
+      session(before, { backgroundAgents: bg('completed', 1000, 2000) })
+    )
+    expect(settled[0].status).toBe('completed')
+
+    // SendMessage resume: same record flipped back to running, and the
+    // resumed run's activity still carries the Agent id as its parent.
+    const after = [
+      ...before,
+      childWork(
+        't1',
+        [{ type: 'tool_use', id: 'x1', name: 'Bash', input: { command: 'sleep 25' } }],
+        3000,
+        'c2'
+      )
+    ]
+    const resumed = collectAgents(
+      session(after, { backgroundAgents: bg('running', 2500) }),
+      new Set(['x1']),
+      settled
+    )
+    expect(resumed[0]).not.toBe(settled[0])
+    expect(resumed[0].status).toBe('running')
+    expect(resumed[0].steps.at(-1)?.toolName).toBe('Bash')
+    expect(resumed[0].pendingApprovalToolUseIds).toEqual(['x1'])
+  })
+
+  it('still reuses a settled summary whose lifecycle record is unchanged', () => {
+    const s = session(
+      [launch('t1', 'Bg', { background: true }), toolResult('t1', 'done')],
+      {
+        backgroundAgents: {
+          t1: {
+            agentId: 'a1',
+            toolUseId: 't1',
+            description: 'Bg',
+            status: 'completed',
+            startedAt: 1000,
+            completedAt: 2000
+          }
+        }
+      }
+    )
+    const first = collectAgents(s)
+    expect(collectAgents(s, undefined, first)[0]).toBe(first[0])
+  })
+
+  it('lists only an agent’s own pending calls, not its descendants’', () => {
+    const agents = collectAgents(
+      session([
+        launch('t1', 'Parent', { background: true }),
+        launch('t2', 'Child', { parentToolUseId: 't1', entryId: 'e2' }),
+        childWork('t1', [
+          { type: 'tool_use', id: 'p1', name: 'Write', input: { file_path: '/a' } }
+        ]),
+        childWork('t2', [
+          { type: 'tool_use', id: 'x9', name: 'Bash', input: { command: 'rm' } },
+          { type: 'tool_use', id: 'x10', name: 'Bash', input: { command: 'ls' } }
+        ], 2000, 'c2')
+      ]),
+      new Set(['p1', 'x9'])
+    )
+    expect(agents.find((a) => a.toolUseId === 't1')!.pendingApprovalToolUseIds).toEqual(['p1'])
+    expect(agents.find((a) => a.toolUseId === 't2')!.pendingApprovalToolUseIds).toEqual(['x9'])
   })
 
   it('sorts running agents first (oldest first), then settled newest-first', () => {

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ChevronDown, RefreshCw, Loader2, SquareTerminal, FileText, FileDiff, Globe, X, ExternalLink, PanelRightOpen, PanelRightClose, Layers, Rows3, Sparkles, Plus } from 'lucide-react'
+import { ChevronDown, RefreshCw, Loader2, SquareTerminal, FileText, FileDiff, Globe, X, ExternalLink, PanelRightOpen, PanelRightClose, Layers, Rows3, Sparkles, Plus, Inbox, BellDot } from 'lucide-react'
 import { useWorktrees, usePanes, useTerminals, usePrs, useSettings, useAliases } from '../store'
 import { useBackend } from '../backend'
 import { getLeaves } from '../../shared/state/terminals'
@@ -17,6 +17,10 @@ import { AgentIcon } from './AgentIcon'
 import { randomUUID } from '../uuid'
 import { HotkeysProvider } from './Tooltip'
 import { resolveHotkeys } from '../hotkeys'
+import { pickInitialTab } from '../pick-initial-tab'
+import { InboxView } from './InboxView'
+import { useMergedWorktrees } from '../hooks/useMergedWorktrees'
+import { buildInboxModelFromMerged, prEventFor, type InboxItem, type InboxModel } from '../inbox-model'
 
 type RunnableTab = TerminalTab & { type: 'agent' | 'shell' | 'json-claude' }
 
@@ -35,15 +39,6 @@ function flatTabs(panes: ReturnType<typeof usePanes>, wtPath: string): TerminalT
 
 function isRunnable(tab: TerminalTab): tab is RunnableTab {
   return tab.type === 'agent' || tab.type === 'shell' || tab.type === 'json-claude'
-}
-
-function pickInitialTab(tabs: TerminalTab[]): string | null {
-  return (
-    tabs.find((t) => t.type === 'agent')?.id ??
-    tabs.find((t) => t.type === 'shell')?.id ??
-    tabs[0]?.id ??
-    null
-  )
 }
 
 /** Mobile has no CreatingWorktreeScreen to drop onto, so a failed creation is
@@ -77,6 +72,14 @@ export function MobileApp(): JSX.Element {
   // yank another client's split pane around.
   const [selectedTabByWorktree, setSelectedTabByWorktree] = useState<Record<string, string>>({})
   const [pickerOpen, setPickerOpen] = useState(false)
+  // Which list the picker sheet shows. Per-client UI, kept here because
+  // the sheet unmounts on close and should reopen where you left it.
+  const [pickerView, setPickerView] = useState<'projects' | 'inbox'>(() =>
+    localStorage.getItem('harness:mobilePickerView') === 'inbox' ? 'inbox' : 'projects'
+  )
+  useEffect(() => {
+    localStorage.setItem('harness:mobilePickerView', pickerView)
+  }, [pickerView])
   // Fullscreen takeover that surfaces the desktop right panel (PR status,
   // branch commits, cost). Per-client UI focus → renderer-local state, not
   // a slice (see CLAUDE.md workflow #5).
@@ -84,6 +87,8 @@ export function MobileApp(): JSX.Element {
   const [newWorktreeRepo, setNewWorktreeRepo] = useState<string | undefined>(undefined)
   const [showNewWorktree, setShowNewWorktree] = useState(false)
   const [newWorktreeFocusPath, setNewWorktreeFocusPath] = useState<string | null>(null)
+  // "Build a custom tool…" prefill, same as the desktop's newWorktreePrefill.
+  const [newWorktreePrefill, setNewWorktreePrefill] = useState<{ branch: string; prompt: string } | null>(null)
 
   useEffect(() => {
     if (!activeWorktreeId) return
@@ -155,6 +160,52 @@ export function MobileApp(): JSX.Element {
     void backend.panesWakeTab(activeWorktree.path, selectedTab.id)
   }, [activeWorktree, selectedTab, selectedTabId])
 
+  // Inbox: same model as the desktop sidebar's (inbox-model.ts).
+  const mergedData = useMergedWorktrees()
+  const inboxModel = useMemo(() => buildInboxModelFromMerged(mergedData), [mergedData])
+  const handleOpenInboxItem = useCallback(
+    (item: InboxItem) => {
+      setActiveWorktreeId(item.worktreePath)
+      if (item.tabId) {
+        const tabId = item.tabId
+        setSelectedTabByWorktree((prev) => ({ ...prev, [item.worktreePath]: tabId }))
+      }
+      if (item.prFingerprint) void backend.markInboxPrSeen(item.worktreePath, item.prFingerprint)
+      setPickerOpen(false)
+    },
+    [backend]
+  )
+  // Looking at a tab reads it, as on the desktop: only while the page is
+  // visible and the picker isn't covering the tab.
+  const shownTurnEndedAt = selectedTabId ? (mergedData.inboxTurns[selectedTabId]?.endedAt ?? 0) : 0
+  const shownSeenAt = selectedTabId ? (mergedData.inboxSeenAt[selectedTabId] ?? 0) : 0
+  useEffect(() => {
+    if (pickerOpen || !activeWorktreeId || !selectedTabId) return
+    if (shownTurnEndedAt <= shownSeenAt) return
+    const mark = (): void => {
+      if (document.visibilityState !== 'visible') return
+      void backend.markInboxSeen(activeWorktreeId, selectedTabId)
+    }
+    mark()
+    document.addEventListener('visibilitychange', mark)
+    return () => document.removeEventListener('visibilitychange', mark)
+  }, [backend, pickerOpen, activeWorktreeId, selectedTabId, shownTurnEndedAt, shownSeenAt])
+  const shownPrFingerprint = activeWorktreeId
+    ? (prEventFor(mergedData.prStatuses[activeWorktreeId], !!mergedData.mergedPaths[activeWorktreeId])?.fingerprint ?? null)
+    : null
+  const shownPrSeen = activeWorktreeId ? mergedData.inboxPrSeen[activeWorktreeId] : undefined
+  useEffect(() => {
+    // undefined: unseeded, or a server without the inbox channel — skip.
+    if (pickerOpen || !activeWorktreeId || !shownPrFingerprint || shownPrSeen === undefined || shownPrSeen === shownPrFingerprint) return
+    const mark = (): void => {
+      if (document.visibilityState !== 'visible') return
+      void backend.markInboxPrSeen(activeWorktreeId, shownPrFingerprint)
+    }
+    mark()
+    document.addEventListener('visibilitychange', mark)
+    return () => document.removeEventListener('visibilitychange', mark)
+  }, [backend, pickerOpen, activeWorktreeId, shownPrFingerprint, shownPrSeen])
+
   const handleSelectWorktree = useCallback((wtPath: string) => {
     setActiveWorktreeId(wtPath)
     setPickerOpen(false)
@@ -197,7 +248,37 @@ export function MobileApp(): JSX.Element {
     [activeWorktree]
   )
 
+  // Same routing as the desktop's handleSendToAgent: the phone's selected
+  // tab if it takes messages, else a pane's active one, else the first.
+  const handleSendToAgent = useCallback(
+    (wtPath: string, text: string) => {
+      const tree = panes[wtPath]
+      const leaves = tree ? getLeaves(tree) : []
+      const sendable = (t: TerminalTab): boolean => t.type === 'agent' || t.type === 'json-claude'
+      const all = leaves.flatMap((l) => l.tabs)
+      const claimed = all.find((t) => t.id === selectedTabByWorktree[wtPath])
+      const target =
+        (claimed && sendable(claimed) ? claimed : undefined) ??
+        leaves.map((l) => l.tabs.find((t) => t.id === l.activeTabId)).find((t): t is TerminalTab => !!t && sendable(t)) ??
+        all.find(sendable)
+      if (!target) return
+      setSelectedTabByWorktree((prev) => ({ ...prev, [wtPath]: target.id }))
+      setRightPanelOpen(false)
+      if (target.type === 'json-claude') backend.sendJsonClaudeMessage(target.id, text)
+      else backend.writeTerminal(target.id, '\x1b[200~' + text + '\x1b[201~')
+    },
+    [panes, selectedTabByWorktree]
+  )
+
+  const handleBuildCustomTool = useCallback((branch: string, prompt: string) => {
+    setNewWorktreePrefill({ branch, prompt })
+    setNewWorktreeRepo(undefined)
+    setShowNewWorktree(true)
+    setRightPanelOpen(false)
+  }, [])
+
   const handleOpenNewWorktree = useCallback((repoRoot?: string) => {
+    setNewWorktreePrefill(null)
     setNewWorktreeRepo(repoRoot)
     setShowNewWorktree(true)
     setPickerOpen(false)
@@ -285,6 +366,7 @@ export function MobileApp(): JSX.Element {
         statuses={terminals.statuses}
         shellActivity={terminals.shellActivity}
         pickerOpen={pickerOpen}
+        inboxCount={inboxModel.needsYou.length}
         onTogglePicker={() => setPickerOpen((v) => !v)}
         onSelectTab={handleSelectTab}
         onAddTab={handleAddTab}
@@ -328,6 +410,11 @@ export function MobileApp(): JSX.Element {
           <WorktreePickerSheet
             loading={prs.loading}
             activeWorktreeId={activeWorktreeId}
+            activeTabId={selectedTabId}
+            view={pickerView}
+            onViewChange={setPickerView}
+            inboxModel={inboxModel}
+            onOpenInboxItem={handleOpenInboxItem}
             onSelect={handleSelectWorktree}
             onClose={() => setPickerOpen(false)}
             onRefresh={() => void backend.refreshPRsAll()}
@@ -344,6 +431,8 @@ export function MobileApp(): JSX.Element {
               onCancel={() => setShowNewWorktree(false)}
               repoRoots={wtState.repoRoots}
               defaultRepoRoot={newWorktreeRepo ?? activeWorktree?.repoRoot}
+              initialBranch={newWorktreePrefill?.branch}
+              initialPrompt={newWorktreePrefill?.prompt}
             />
           </div>
         )}
@@ -351,8 +440,12 @@ export function MobileApp(): JSX.Element {
         {rightPanelOpen && (
           <MobileRightPanel
             activeWorktree={activeWorktree}
+            worktrees={worktrees}
+            focusedTabId={selectedTabId}
             prStatuses={prs.byPath}
             prLoading={prs.loading}
+            onSendToAgent={handleSendToAgent}
+            onBuildCustomTool={handleBuildCustomTool}
             onClose={() => setRightPanelOpen(false)}
           />
         )}
@@ -373,6 +466,8 @@ interface HeaderProps {
   statuses: Record<string, PtyStatus>
   shellActivity: Record<string, { active: boolean; processName?: string }>
   pickerOpen: boolean
+  /** Needs-you items in the Inbox; > 0 puts a dot on the picker button. */
+  inboxCount: number
   onTogglePicker: () => void
   onSelectTab: (tabId: string) => void
   onAddTab: (type: 'json-claude' | 'shell') => void
@@ -382,7 +477,7 @@ interface HeaderProps {
   onToggleRightPanel?: () => void
 }
 
-function Header({ worktree, tabs, selectedTabId, statuses, shellActivity, pickerOpen, onTogglePicker, onSelectTab, onAddTab, onConvertTabType, rightPanelOpen, onToggleRightPanel }: HeaderProps): JSX.Element {
+function Header({ worktree, tabs, selectedTabId, statuses, shellActivity, pickerOpen, inboxCount, onTogglePicker, onSelectTab, onAddTab, onConvertTabType, rightPanelOpen, onToggleRightPanel }: HeaderProps): JSX.Element {
   const aliases = useAliases()
   const repoLabel = worktree ? worktree.repoRoot.split('/').pop() || worktree.repoRoot : null
   return (
@@ -394,6 +489,7 @@ function Header({ worktree, tabs, selectedTabId, statuses, shellActivity, picker
           (pickerOpen ? 'bg-surface' : 'hover:bg-panel-raised')
         }
         style={{ maxWidth: '45%' }}
+        aria-label={inboxCount > 0 ? `Switch worktree, ${inboxCount} in inbox` : 'Switch worktree'}
       >
         {worktree ? (
           <>
@@ -403,7 +499,12 @@ function Header({ worktree, tabs, selectedTabId, statuses, shellActivity, picker
                 {aliases.byPath[worktree.path] ?? (worktree.branch || worktree.path.split('/').pop())}
               </span>
             </span>
-            <ChevronDown className={'icon-sm text-dim shrink-0 transition-transform ' + (pickerOpen ? 'rotate-180' : '')} />
+            <span className="relative shrink-0 flex">
+              <ChevronDown className={'icon-sm text-dim transition-transform ' + (pickerOpen ? 'rotate-180' : '')} />
+              {inboxCount > 0 && (
+                <span className="absolute -top-1 -right-1 w-2 h-2 rounded-full bg-accent border border-panel" />
+              )}
+            </span>
           </>
         ) : (
           <span className="inline-flex items-center gap-1 text-sm text-fg">
@@ -574,10 +675,12 @@ function TabIcon({ tab, shellActivity, status }: { tab: TerminalTab; shellActivi
     )
   }
   if (tab.type === 'json-claude') {
+    // Live status, same as agent tabs and the desktop tab strip — a fixed
+    // accent dot hid whether a chat was working or waiting on you.
     return (
       <span className="inline-flex items-center gap-1">
         <AgentIcon kind={tab.agentKind ?? 'claude'} className="icon-xs" />
-        <span className="w-1.5 h-1.5 rounded-full bg-accent" />
+        <span className={'w-1.5 h-1.5 rounded-full ' + STATUS_DOT[status]} />
       </span>
     )
   }
@@ -596,6 +699,11 @@ function TabIcon({ tab, shellActivity, status }: { tab: TerminalTab; shellActivi
 interface WorktreePickerSheetProps {
   loading: boolean
   activeWorktreeId: string | null
+  activeTabId: string | null
+  view: 'projects' | 'inbox'
+  onViewChange: (view: 'projects' | 'inbox') => void
+  inboxModel: InboxModel
+  onOpenInboxItem: (item: InboxItem) => void
   onSelect: (path: string) => void
   onClose: () => void
   onRefresh: () => void
@@ -606,6 +714,11 @@ interface WorktreePickerSheetProps {
 function WorktreePickerSheet({
   loading,
   activeWorktreeId,
+  activeTabId,
+  view,
+  onViewChange,
+  inboxModel,
+  onOpenInboxItem,
   onSelect,
   onClose,
   onRefresh,
@@ -615,16 +728,52 @@ function WorktreePickerSheet({
   const collapse = useWorktreeCollapse()
   // Touch doesn't bind Cmd+N, so the model skips ordinal assignment and no
   // hotkey badges render.
-  const model = useWorktreeListModel(collapse, { assignOrdinals: false })
+  const model = useWorktreeListModel(collapse, { assignOrdinals: false, activeWorktreeId })
   const snoozeDefaultDays = useSettings().snoozeDefaultDays
   const repoCount = useWorktrees().repoRoots.length
   const [editingAliasPath, setEditingAliasPath] = useState<string | null>(null)
+  const listRef = useRef<HTMLDivElement>(null)
+  // Back to the full list. Folds here are the saved collapse/pin
+  // preferences (useWorktreeCollapse), not per-open state like the Expo
+  // picker's, so they're left alone.
+  const showOverview = (): void => {
+    if (view !== 'projects') onViewChange('projects')
+    listRef.current?.scrollTo({ top: 0, behavior: 'smooth' })
+  }
 
   return (
     <div className="absolute inset-0 z-30 flex flex-col bg-app">
       <div className="shrink-0 flex items-center justify-between px-3 py-2 border-b border-border bg-panel">
-        <span className="text-xs uppercase tracking-wider text-dim font-semibold">Worktrees</span>
+        <button
+          onClick={showOverview}
+          className="h-11 -ml-2 px-2 rounded text-xs uppercase tracking-wider text-dim font-semibold active:bg-surface active:text-fg"
+          aria-label={view === 'inbox' ? 'Inbox' : 'Worktrees'}
+          aria-describedby="picker-title-hint"
+        >
+          {view === 'inbox' ? 'Inbox' : 'Worktrees'}
+          {/* aria-describedby, not aria-description: iOS Safari VoiceOver
+              ignores the latter. */}
+          <span id="picker-title-hint" className="sr-only">Back to all worktrees</span>
+        </button>
         <div className="flex items-center gap-1">
+          {/* Same affordance as the desktop header: a quiet inbox icon, a
+              bell only when something needs you. */}
+          <button
+            onClick={() => onViewChange(view === 'inbox' ? 'projects' : 'inbox')}
+            aria-pressed={view === 'inbox'}
+            className={`inline-flex items-center justify-center w-11 h-11 rounded active:bg-surface ${
+              view === 'inbox' ? 'bg-surface text-fg' : inboxModel.needsYou.length > 0 ? 'text-accent' : 'text-dim'
+            }`}
+            aria-label={
+              view === 'inbox'
+                ? 'Back to worktrees'
+                : inboxModel.needsYou.length > 0
+                  ? `Inbox, ${inboxModel.needsYou.length} need you`
+                  : 'Inbox'
+            }
+          >
+            {inboxModel.needsYou.length > 0 ? <BellDot className="icon-base" /> : <Inbox className="icon-base" />}
+          </button>
           <button
             onClick={() => collapse.setUnifiedRepos((v) => !v)}
             disabled={repoCount <= 1}
@@ -649,22 +798,33 @@ function WorktreePickerSheet({
           </button>
         </div>
       </div>
-      <div className="flex-1 overflow-y-auto">
-        <WorktreeList
-          model={model}
-          variant="touch"
-          activeWorktreeId={activeWorktreeId}
-          snoozeDefaultDays={snoozeDefaultDays}
-          agentCount={model.totalWorktrees}
-          editingAliasPath={editingAliasPath}
-          onStartAliasEdit={setEditingAliasPath}
-          onEndAliasEdit={() => setEditingAliasPath(null)}
-          onSelectWorktree={onSelect}
-          onToggleGroup={collapse.toggleGroup}
-          onToggleRepo={collapse.toggleRepo}
-          onNewWorktree={onNewWorktree}
-          onDismissPendingWorktree={onDismissPendingWorktree}
-        />
+      <div ref={listRef} className="flex-1 overflow-y-auto">
+        {view === 'inbox' ? (
+          <InboxView
+            model={inboxModel}
+            activeWorktreeId={activeWorktreeId}
+            activeTabId={activeTabId}
+            onOpen={onOpenInboxItem}
+            touch
+          />
+        ) : (
+          <WorktreeList
+            model={model}
+            variant="touch"
+            activeWorktreeId={activeWorktreeId}
+            snoozeDefaultDays={snoozeDefaultDays}
+            agentCount={model.totalWorktrees}
+            editingAliasPath={editingAliasPath}
+            onStartAliasEdit={setEditingAliasPath}
+            onEndAliasEdit={() => setEditingAliasPath(null)}
+            onSelectWorktree={onSelect}
+            onToggleGroup={collapse.toggleGroup}
+            onTogglePinnedOpen={collapse.togglePinnedOpen}
+            onToggleProjects={collapse.toggleProjects}
+            onNewWorktree={onNewWorktree}
+            onDismissPendingWorktree={onDismissPendingWorktree}
+          />
+        )}
       </div>
     </div>
   )

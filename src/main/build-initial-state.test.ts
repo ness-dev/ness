@@ -8,7 +8,8 @@ vi.mock('electron', () => ({
   }
 }))
 
-import { buildInitialAppState } from './build-initial-state'
+import { buildInitialAppState, sanitizeApprovedSetupCommands } from './build-initial-state'
+import { runMigrations } from './persistence-migrations'
 import type { Config } from './persistence'
 import { initialPRs } from '../shared/state/prs'
 import { initialOnboarding } from '../shared/state/onboarding'
@@ -63,6 +64,22 @@ describe('buildInitialAppState', () => {
     })
   }
 
+  it('drops removed bottom-icon ids from persisted order and hidden map', () => {
+    // 'commandCenter' was a bottom-strip icon until Command Center was removed;
+    // configs written before then still list it.
+    const result = buildInitialAppState(
+      {
+        ...emptyConfig,
+        bottomIconOrder: ['commandCenter', 'settings', 'activity'],
+        hiddenBottomIcons: { commandCenter: true, myWeek: true }
+      },
+      { hasGithubToken: false }
+    )
+    expect(result.settings.bottomIconOrder).not.toContain('commandCenter')
+    expect(result.settings.bottomIconOrder.slice(0, 2)).toEqual(['settings', 'activity'])
+    expect(result.settings.hiddenBottomIcons).toEqual({ myWeek: true })
+  })
+
   it('applies config overrides to settings', () => {
     const result = buildInitialAppState(
       {
@@ -79,6 +96,46 @@ describe('buildInitialAppState', () => {
     expect(result.settings.themeLight).toBe('solarized-light')
     expect(result.settings.hasGithubToken).toBe(true)
     expect(result.worktrees.repoRoots).toEqual(['/a', '/b'])
+  })
+
+  it('seeds firstLaunchAt from config, falling back to 0 when invalid', () => {
+    const seed = (v: unknown): number =>
+      buildInitialAppState({ ...emptyConfig, firstLaunchAt: v as number }, { hasGithubToken: false })
+        .settings.firstLaunchAt
+    expect(seed(1700000000000)).toBe(1700000000000)
+    expect(seed(undefined)).toBe(0)
+    expect(seed(NaN)).toBe(0)
+    expect(seed('1700000000000')).toBe(0)
+  })
+
+  it('gives a fresh install auto-approve on and agent reviews off', () => {
+    expect(seeded.settings.autoApprovePermissions).toBe(true)
+    expect(seeded.settings.agentReviewsEnabled).toBe(false)
+  })
+
+  it('seeds the sidebar project order, dropping junk and duplicates', () => {
+    const result = buildInitialAppState(
+      { ...emptyConfig, sidebarProjectOrder: ['/b', 3, '', '/a', '/b'] as unknown as string[] },
+      { hasGithubToken: false }
+    )
+    expect(result.settings.sidebarProjectOrder).toEqual(['/b', '/a'])
+    expect(seeded.settings.sidebarProjectOrder).toEqual([])
+  })
+
+  it('keeps an upgrader on manual approval and on auto-review', () => {
+    // A pre-change config: auto-approve was off (the old setter deleted the
+    // key) and auto-review on green CI was on.
+    const raw: Record<string, unknown> = {
+      schemaVersion: 8,
+      windowBounds: null,
+      repoRoots: [],
+      autoReviewOnGreenCi: true
+    }
+    runMigrations(raw)
+    const result = buildInitialAppState(raw as unknown as Config, { hasGithubToken: false })
+    expect(result.settings.autoApprovePermissions).toBe(false)
+    expect(result.settings.agentReviewsEnabled).toBe(true)
+    expect(result.settings.autoReviewOnGreenCi).toBe(true)
   })
 
   it('keeps review requests and history fields, dropping malformed ones', () => {
@@ -117,5 +174,20 @@ describe('buildInitialAppState', () => {
     expect(wt.submissions?.[0]).not.toHaveProperty('briefing')
     expect(wt.submissions?.[1].briefing).toBe('## What it does')
     expect(wt.requests?.map((r) => r.id)).toEqual(['r1'])
+  })
+})
+
+describe('sanitizeApprovedSetupCommands', () => {
+  it('keeps absolute repo roots with non-empty string commands only', () => {
+    expect(
+      sanitizeApprovedSetupCommands({
+        '/repo': 'npm install',
+        relative: 'npm install',
+        '/blank': '  ',
+        '/num': 3
+      })
+    ).toEqual({ '/repo': 'npm install' })
+    expect(sanitizeApprovedSetupCommands(undefined)).toEqual({})
+    expect(sanitizeApprovedSetupCommands(['/repo'])).toEqual({})
   })
 })
