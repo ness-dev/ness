@@ -732,13 +732,26 @@ function WorktreePickerSheet({
   const snoozeDefaultDays = useSettings().snoozeDefaultDays
   const repoCount = useWorktrees().repoRoots.length
   const [editingAliasPath, setEditingAliasPath] = useState<string | null>(null)
+  const listRef = useRef<HTMLDivElement>(null)
+  // Back to the full list. Folds here are the saved collapse/pin
+  // preferences (useWorktreeCollapse), not per-open state like the Expo
+  // picker's, so they're left alone.
+  const showOverview = (): void => {
+    if (view !== 'projects') onViewChange('projects')
+    listRef.current?.scrollTo({ top: 0, behavior: 'smooth' })
+  }
 
   return (
     <div className="absolute inset-0 z-30 flex flex-col bg-app">
       <div className="shrink-0 flex items-center justify-between px-3 py-2 border-b border-border bg-panel">
-        <span className="text-xs uppercase tracking-wider text-dim font-semibold">
+        <button
+          onClick={showOverview}
+          className="h-11 -ml-2 px-2 rounded text-xs uppercase tracking-wider text-dim font-semibold active:bg-surface active:text-fg"
+          aria-label={view === 'inbox' ? 'Inbox' : 'Worktrees'}
+          aria-description="Shows all worktrees"
+        >
           {view === 'inbox' ? 'Inbox' : 'Worktrees'}
-        </span>
+        </button>
         <div className="flex items-center gap-1">
           {/* Same affordance as the desktop header: a quiet inbox icon, a
               bell only when something needs you. */}
@@ -782,7 +795,7 @@ function WorktreePickerSheet({
           </button>
         </div>
       </div>
-      <div className="flex-1 overflow-y-auto">
+      <div ref={listRef} className="flex-1 overflow-y-auto">
         {view === 'inbox' ? (
           <InboxView
             model={inboxModel}

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { applyProjectAccordion, buildWorktreeListBase } from '../../src/renderer/worktree-list-model'
 import type { Worktree } from '../../src/shared/state/worktrees'
-import { applyFolds, projectRowA11y, projectTap, worktreeRowA11y } from '../src/picker-selection'
+import { applyFolds, isOverview, overviewState, projectRowA11y, projectTap, worktreeRowA11y } from '../src/picker-selection'
 
 describe('projectTap', () => {
   it('expands a collapsed project, focusing its main', () => {
@@ -108,5 +108,23 @@ describe('picker focus through applyProjectAccordion', () => {
     const m = applyProjectAccordion(base, '/r/a-wt/feat', {})
     expect(applyFolds(m, {})).toBe(m)
     expect(applyFolds(m, { [byRepo(m, '/r/a').scope]: false })).toBe(m)
+  })
+})
+
+describe('title tap: back to the overview', () => {
+  it('the overview is the project list focused on the active worktree, nothing folded or toggled', () => {
+    expect(overviewState('/r/a')).toEqual({ view: 'projects', focusPath: '/r/a', folded: {}, tabOverrides: {} })
+    expect(isOverview(overviewState('/r/a'), '/r/a')).toBe(true)
+    expect(isOverview(overviewState(null), null)).toBe(true)
+  })
+  it('the inbox is not the overview', () => {
+    expect(isOverview({ ...overviewState('/r/a'), view: 'inbox' }, '/r/a')).toBe(false)
+  })
+  it('focus moved to another project is not the overview', () => {
+    expect(isOverview({ ...overviewState('/r/a'), focusPath: '/r/b' }, '/r/a')).toBe(false)
+  })
+  it('a fold or tab toggle from a tap is not the overview', () => {
+    expect(isOverview({ ...overviewState('/r/a'), folded: { a: true } }, '/r/a')).toBe(false)
+    expect(isOverview({ ...overviewState('/r/a'), tabOverrides: { '/r/a': false } }, '/r/a')).toBe(false)
   })
 })

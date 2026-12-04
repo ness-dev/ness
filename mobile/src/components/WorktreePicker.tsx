@@ -53,7 +53,7 @@ import { ReviewStatusGlyph, indicatorColor } from '../review/ReviewStatusIcon'
 import { worktreeReviewStatus } from '../review/review-model'
 import { reviewIconSpec, tabStatusSpec, type TabStatusSpec } from '../../../src/renderer/tab-indicators'
 import { openScrollTarget } from '../picker-scroll'
-import { applyFolds, projectRowA11y, projectTap, worktreeRowA11y } from '../picker-selection'
+import { applyFolds, isOverview, overviewState, projectRowA11y, projectTap, worktreeRowA11y } from '../picker-selection'
 import { nestedTabA11yLabel, showsNestedTabs, visibleTabEntries } from '../picker-tabs'
 import { useNess, type NessClient } from '../ness'
 import { TabKindIcon } from './TabKindIcon'
@@ -231,6 +231,22 @@ export function WorktreePicker({
     closeWindow.current ??= setTimeout(() => (openScrollDone.current = true), 400)
   }
 
+  // The title takes you back to what opening the drawer shows (minus the
+  // jump to the active row): the list from the top.
+  const [titlePressed, setTitlePressed] = useState(false)
+  const showOverview = () => {
+    openScrollDone.current = true
+    const current = { view, focusPath, folded, tabOverrides }
+    if (!isOverview(current, activeWorktreeId)) {
+      const o = overviewState(activeWorktreeId)
+      setView(o.view)
+      setFocusPath(o.focusPath)
+      setFolded(o.folded)
+      setTabOverrides(o.tabOverrides)
+    }
+    scrollRef.current?.scrollTo({ y: 0, animated: true })
+  }
+
   const ctx: Ctx = {
     fleet,
     merged,
@@ -271,7 +287,19 @@ export function WorktreePicker({
     <View style={s.sheet}>
       <View style={s.head}>
         <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-          <Text ref={titleRef} style={s.headTitle} accessibilityRole="header" accessibilityLabel={view === 'inbox' ? 'Inbox' : 'Worktrees'}>
+          {/* Pressable Text rather than a Pressable around it, so the node
+              titleRef focuses on open is the one VoiceOver activates. The
+              label stays the visible word for Voice Control. */}
+          <Text
+            ref={titleRef}
+            style={[s.headTitle, s.headTitleHit, titlePressed && { opacity: 0.5 }]}
+            onPress={showOverview}
+            onPressIn={() => setTitlePressed(true)}
+            onPressOut={() => setTitlePressed(false)}
+            accessibilityRole="button"
+            accessibilityLabel={view === 'inbox' ? 'Inbox' : 'Worktrees'}
+            accessibilityHint="Shows all worktrees"
+          >
             {view === 'inbox' ? 'INBOX' : 'WORKTREES'}
           </Text>
           {!ctx.multiBackend && fleet.getClients().some((cl) => cl.demo) && <DemoBadge />}
@@ -1108,6 +1136,8 @@ const s = themed(() => StyleSheet.create({
   panel: { backgroundColor: c.well, paddingVertical: 4 },
   head: { flexDirection: 'row', alignItems: 'center', paddingLeft: 12, paddingRight: 4, borderBottomWidth: 1, borderColor: c.border, backgroundColor: c.panel },
   headTitle: { color: c.dim, fontSize: fs.xs, fontWeight: '600', letterSpacing: 1.2 },
+  // A 44pt-tall target inside the 44pt header row, so the row doesn't grow.
+  headTitleHit: { minHeight: 44, paddingVertical: 14, paddingRight: 12 },
   icon44: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 4 },
   dimText: { color: c.dim, fontSize: fs.sm },
   faintXs: { color: c.faint, fontSize: fs.xs },

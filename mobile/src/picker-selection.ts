@@ -66,3 +66,29 @@ export function projectRowA11y(section: ProjectSectionLike, tabsShown: boolean):
 export function worktreeRowA11y(tabsShown: boolean): RowA11y {
   return tabsShown ? { expanded: true, hint: 'Hides its tabs' } : { expanded: false, hint: 'Shows its tabs' }
 }
+
+/** The picker's per-open state a title tap resets. */
+export interface PickerOverviewState {
+  view: 'projects' | 'inbox'
+  focusPath: string | null
+  folded: Readonly<Record<string, boolean>>
+  tabOverrides: Readonly<Record<string, boolean>>
+}
+
+/** What the picker shows when the drawer opens: the project list,
+ *  focused on the active worktree, nothing folded or toggled by a tap.
+ *  Pinned-open projects and the user's saved collapse state live in
+ *  useCollapse, not here, so they survive the reset. */
+export function overviewState(activeWorktreeId: string | null): PickerOverviewState {
+  return { view: 'projects', focusPath: activeWorktreeId, folded: {}, tabOverrides: {} }
+}
+
+/** Already showing the overview, so a title tap only needs to scroll. */
+export function isOverview(state: PickerOverviewState, activeWorktreeId: string | null): boolean {
+  return (
+    state.view === 'projects' &&
+    state.focusPath === activeWorktreeId &&
+    Object.keys(state.folded).length === 0 &&
+    Object.keys(state.tabOverrides).length === 0
+  )
+}
