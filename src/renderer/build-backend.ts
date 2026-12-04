@@ -473,6 +473,8 @@ export function buildBackend(
       reqConfig('config:setSidebarDensity', density),
     setSidebarTabsExpansion: (mode: 'never' | 'selected' | 'all') =>
       reqConfig('config:setSidebarTabsExpansion', mode),
+    setSidebarProjectRows: (mode: 'full' | 'compact') =>
+      reqConfig('config:setSidebarProjectRows', mode),
     setSidebarDetails: (prefs: SidebarDetailPrefsByMode) =>
       reqConfig('config:setSidebarDetails', prefs),
     setHiddenBottomIcons: (hidden: HiddenBottomIcons) =>

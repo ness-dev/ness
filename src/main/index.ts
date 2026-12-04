@@ -129,6 +129,7 @@ import {
   DEFAULT_MERGE_STRATEGY,
   DEFAULT_SIDEBAR_DENSITY,
   DEFAULT_SIDEBAR_TABS_EXPANSION,
+  DEFAULT_SIDEBAR_PROJECT_ROWS,
   DEFAULT_HARNESS_SYSTEM_PROMPT,
   DEFAULT_HARNESS_SYSTEM_PROMPT_MAIN,
   pruneTerminalHistory,
@@ -3802,6 +3803,21 @@ function registerIpcHandlers(): void {
       }
       saveConfig(config)
       store.dispatch({ type: 'settings/sidebarTabsExpansionChanged', payload: mode })
+      return true
+    }
+  )
+
+  transport.onRequest(
+    'config:setSidebarProjectRows',
+    (_ctx, mode: 'full' | 'compact') => {
+      if (mode !== 'full' && mode !== 'compact') return false
+      if (mode === DEFAULT_SIDEBAR_PROJECT_ROWS) {
+        delete config.sidebarProjectRows
+      } else {
+        config.sidebarProjectRows = mode
+      }
+      saveConfig(config)
+      store.dispatch({ type: 'settings/sidebarProjectRowsChanged', payload: mode })
       return true
     }
   )

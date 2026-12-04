@@ -52,6 +52,7 @@ interface SidebarProps {
   width: number
   onToggleGroup: (scope: string, key: GroupKey) => void
   onTogglePinnedOpen: (scope: string) => void
+  onToggleProjects: () => void
   unifiedRepos: boolean
   onToggleUnifiedRepos: () => void
   onCollapseSidebar: () => void
@@ -100,6 +101,7 @@ export function Sidebar({
   width,
   onToggleGroup,
   onTogglePinnedOpen,
+  onToggleProjects,
   unifiedRepos,
   onToggleUnifiedRepos,
   onCollapseSidebar,
@@ -223,6 +225,7 @@ export function Sidebar({
             onCloseTab={onCloseTab}
             onToggleGroup={onToggleGroup}
             onTogglePinnedOpen={onTogglePinnedOpen}
+            onToggleProjects={onToggleProjects}
             onNewWorktree={onNewWorktree}
             onDismissPendingWorktree={onDismissPendingWorktree}
             onContinueWorktree={onContinueWorktree}

@@ -20,7 +20,8 @@ import {
   type DragStartEvent
 } from '@dnd-kit/core'
 import { ChevronDown, ChevronRight, Plus, X, AlertCircle, Loader2, GitPullRequest, History, Waypoints } from 'lucide-react'
-import type { PendingWorktree } from '../types'
+import type { PendingWorktree, PtyStatus } from '../types'
+import { STATUS_COLORS, STATUS_LABELS } from '../worktree-row-style'
 import type { AssignedPR } from '../../shared/state/assigned-prs'
 import type { GroupKey } from '../../shared/worktree-sort'
 import type {
@@ -30,13 +31,13 @@ import type {
   WorktreeListGroupModel,
   WorktreeRowModel
 } from '../worktree-list-model'
-import { homeHoldsActive, homeShowsTabs, mergeProjectOrder, planProjectDrop, repoLabelFor } from '../worktree-list-model'
+import { homeHoldsActive, mergeProjectOrder, planProjectDrop, repoLabelFor, rowShowsTabs } from '../worktree-list-model'
 import { WorktreeTab, type ProjectRowProps, type WorktreeListVariant } from './WorktreeTab'
-import type { WorktreeRowAction, WorktreeRowActionHandlers } from './worktree-row-actions'
+import { layoutRowMenu, type WorktreeRowAction, type WorktreeRowActionHandlers } from './worktree-row-actions'
 import { WorktreeTabRows } from './WorktreeTabRows'
 import { SnoozeCalendar } from './SnoozeCalendar'
 import { Tooltip } from './Tooltip'
-import { ContextMenu } from './ContextMenu'
+import { ContextMenu, type ContextMenuEntry } from './ContextMenu'
 import { RepoIcon } from './RepoIcon'
 import { useBackend } from '../backend'
 import { useSettings } from '../store'
@@ -75,6 +76,8 @@ interface WorktreeListProps {
   onToggleGroup: (scope: string, key: GroupKey) => void
   /** Keep a project expanded while you work elsewhere. */
   onTogglePinnedOpen: (scope: string) => void
+  /** Fold unified mode's "Projects" list. Omit to always show it. */
+  onToggleProjects?: () => void
   onNewWorktree?: (repoRoot?: string) => void
   onDismissPendingWorktree?: (id: string) => void
   onContinueWorktree?: (worktreePath: string, newBranchName: string) => Promise<void>
@@ -156,6 +159,7 @@ export function WorktreeList({
   onCloseTab,
   onToggleGroup,
   onTogglePinnedOpen,
+  onToggleProjects,
   onNewWorktree,
   onDismissPendingWorktree,
   onContinueWorktree,
@@ -176,6 +180,8 @@ export function WorktreeList({
   const density = settings.sidebarDensity
   const detailPrefs = settings.sidebarDetails[density]
   const tabsExpansion = settings.sidebarTabsExpansion
+  // Touch keeps full project rows for their tap targets.
+  const compactProjects = settings.sidebarProjectRows === 'compact' && !touch
   const metaHeld = useMetaHeld() && !touch
 
   const [continueTarget, setContinueTarget] = useState<{ path: string; oldBranch: string } | null>(
@@ -236,11 +242,18 @@ export function WorktreeList({
     [snoozeDays, backend]
   )
 
+  // Through a ref: App passes a fresh closure each render, and a changing
+  // dep here would rebuild every row's handlers and defeat WorktreeTab's memo.
+  const newWorktreeRef = useRef(onNewWorktree)
+  newWorktreeRef.current = onNewWorktree
+  const canCreate = !!onNewWorktree
+
   const buildRowActionHandlers = useCallback(
     (row: WorktreeRowModel): WorktreeRowActionHandlers => {
       const { worktree, deleting } = row
       const locked = worktree.isMain || deleting
       return {
+        onNewWorktree: canCreate ? () => newWorktreeRef.current?.(worktree.repoRoot) : undefined,
         onContinue: locked || !onContinueWorktree ? undefined : () => beginContinue(worktree.path, worktree.branch),
         onSnooze: locked ? undefined : (e?: ReactMouseEvent) => onSnoozeRow(worktree.path, e),
         onUnsnooze: locked ? undefined : () => void backend.unsnooze(worktree.path),
@@ -260,7 +273,7 @@ export function WorktreeList({
         onDelete: locked || !onDeleteWorktree ? undefined : () => void onDeleteWorktree(worktree.path)
       }
     },
-    [beginContinue, onSnoozeRow, backend, onContinueWorktree, onPruneWorktrees, onDeleteWorktree]
+    [beginContinue, onSnoozeRow, backend, onContinueWorktree, onPruneWorktrees, onDeleteWorktree, canCreate]
   )
 
   // Cached per row object so WorktreeTab's memo holds: rows are
@@ -279,16 +292,8 @@ export function WorktreeList({
     return actions
   }
 
-  // Under 'selected' a project's main also stays expanded while you're
-  // anywhere in its project, or while the project is pinned open, so its
-  // chats are one click away rather than hidden until you go back to main.
   const showTabsFor = (row: WorktreeRowModel): boolean =>
-    !!onSelectTab &&
-    !row.deleting &&
-    // Project rows show their tabs even while the project is collapsed:
-    // collapsing hides the worktrees, not main.
-    (tabsExpansion === 'all' ||
-      (tabsExpansion === 'selected' && (row.path === activeWorktreeId || homeShowsTabs(model, row))))
+    !!onSelectTab && rowShowsTabs(model, row, { tabsExpansion, activeWorktreeId, compactProjects })
 
   const renderTabRows = (row: WorktreeRowModel): JSX.Element | null =>
     showTabsFor(row) && onSelectTab ? (
@@ -512,7 +517,9 @@ export function WorktreeList({
           key={section.scope}
           scope={section.scope}
           name={section.repoName}
-          className={i === 0 ? '' : prevExpandedFlat ? 'mt-3' : 'mt-1.5'}
+          className={
+            i === 0 ? '' : prevExpandedFlat ? (compactProjects ? 'mt-2' : 'mt-3') : compactProjects ? 'mt-0.5' : 'mt-1.5'
+          }
           panel={showBody && !section.unified && section.holdsActive}
           draggable={reorderable}
           lifted={lifted}
@@ -531,6 +538,7 @@ export function WorktreeList({
               <RowBlock active={home.path === activeWorktreeId} context={section.holdsActive}>
                 {renderTab(home, {
                   name: section.repoName,
+                  compact: compactProjects,
                   collapsed: section.collapsed,
                   count: section.count,
                   pinnedOpen: section.pinnedOpen,
@@ -544,16 +552,33 @@ export function WorktreeList({
               <RepoHeader
                 section={section}
                 variant={variant}
+                compact={compactProjects}
                 onToggle={() => onTogglePinnedOpen(section.scope)}
                 actions={projectActions(section.repoName, section.repoRoots)}
               />
             ))
           }
         >
-          {/* Unified mode lists every project up top, then the shared groups. */}
+          {/* Unified mode lists every project up top, folded under its own
+              header like a status group, then the shared groups. */}
+          {section.unified && section.homes.length > 0 && onToggleProjects && (
+            <GroupHeader
+              label="Projects"
+              count={section.homes.length}
+              collapsed={section.homesCollapsed}
+              status={section.homesCollapsed ? section.homesStatus : undefined}
+              touch={touch}
+              onToggle={onToggleProjects}
+            />
+          )}
           {section.unified && section.homes.length > 0 && (
-            <div className="mb-2">
-              {section.homes.map((h) => {
+            <div className={onToggleProjects ? '' : 'mb-2'}>
+              {/* Folded, the main you're on stays put rather than vanishing
+                  from under you. */}
+              {(onToggleProjects && section.homesCollapsed
+                ? section.homes.filter((h) => h.path === activeWorktreeId)
+                : section.homes
+              ).map((h) => {
                 const name = repoLabelFor(h.worktree.repoRoot)
                 return (
                   <RowBlock
@@ -563,6 +588,7 @@ export function WorktreeList({
                   >
                     {renderTab(h, {
                       name,
+                      compact: compactProjects,
                       actions: projectActions(name, [
                         { backendId: pathBackendId?.[h.path] ?? null, repoRoot: h.worktree.repoRoot }
                       ])
@@ -855,12 +881,17 @@ function GroupHeader({
   label,
   count,
   collapsed,
+  status,
   touch,
   onToggle
 }: {
   label: string
   count: number
   collapsed: boolean
+  /** The folded rows' most urgent status, so whatever is waiting on you
+   *  inside still shows. Same dot (diamond for needs-approval) as a
+   *  collapsed project row. */
+  status?: PtyStatus
   touch: boolean
   onToggle: () => void
 }): JSX.Element {
@@ -874,6 +905,14 @@ function GroupHeader({
     >
       <Chevron collapsed={collapsed} />
       <span>{label}</span>
+      {status && (
+        <span
+          className={`ml-1 w-1.5 h-1.5 shrink-0 ${STATUS_COLORS[status]} ${
+            status === 'needs-approval' ? 'rotate-45' : 'rounded-full'
+          }`}
+          title={`Most urgent in ${label}: ${STATUS_LABELS[status]}`}
+        />
+      )}
       <span className="ml-auto">{count}</span>
     </button>
   )
@@ -892,17 +931,24 @@ function Chevron({ collapsed }: { collapsed: boolean }): JSX.Element {
 function RepoHeader({
   section,
   variant,
+  compact,
   onToggle,
   actions
 }: {
   section: WorktreeRepoSectionModel
   variant: WorktreeListVariant
+  compact: boolean
   onToggle: () => void
   actions: WorktreeRowAction[]
 }): JSX.Element {
   const touch = variant === 'touch'
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)
-  const menuActions = actions.filter((a) => a.menuOnly)
+  const menuItems = layoutRowMenu<ContextMenuEntry>(actions, [], (a) => ({
+    label: a.label,
+    onClick: () => a.onSelect(),
+    danger: a.tone === 'danger',
+    hotkey: a.hotkey
+  }))
   return (
     // A div, not a <button>, because it holds real buttons and those can't
     // nest — so it carries the button keyboard contract itself.
@@ -919,11 +965,11 @@ function RepoHeader({
         }
       }}
       className={`group mx-1.5 flex items-center gap-2.5 rounded-md px-2 cursor-pointer outline-none hover:bg-panel-raised focus-visible:bg-surface ${
-        touch ? 'min-h-14 py-2.5' : 'py-2'
+        touch ? 'min-h-14 py-2.5' : compact ? 'py-1.5' : 'py-2'
       }`}
       title={section.repoRoots.map((r) => r.repoRoot).join('\n')}
       onContextMenu={
-        touch || menuActions.length === 0
+        touch || menuItems.length === 0
           ? undefined
           : (e) => {
               e.preventDefault()
@@ -931,8 +977,10 @@ function RepoHeader({
             }
       }
     >
-      <RepoIcon repoName={section.repoName} className="text-2xl" />
-      <span className="truncate text-base font-semibold text-fg-bright">{section.repoName}</span>
+      <RepoIcon repoName={section.repoName} className={compact ? 'text-base' : 'text-2xl'} />
+      <span className={`truncate font-semibold text-fg-bright ${compact ? 'text-sm' : 'text-base'}`}>
+        {section.repoName}
+      </span>
       {section.collapsed && <span className="text-xs text-faint shrink-0">{section.count}</span>}
       {/* No hover on touch, and a bare-repo header has no action sheet to
           fold these into — they were unreachable there before too. */}
@@ -964,11 +1012,7 @@ function RepoHeader({
         <ContextMenu
           x={menu.x}
           y={menu.y}
-          items={menuActions.map((a) => ({
-            label: a.label,
-            onClick: () => a.onSelect(),
-            danger: a.tone === 'danger'
-          }))}
+          items={menuItems}
           onClose={() => setMenu(null)}
         />
       )}
@@ -976,9 +1020,10 @@ function RepoHeader({
   )
 }
 
-/** Project-level actions. "+" is last and quiet on purpose: most worktrees
- *  get started from the project's main chat, so the manual path is a
- *  fallback. */
+/** Project-level actions. "+" is last and quiet on purpose as a hover icon:
+ *  most worktrees get started from the project's main chat, so the manual
+ *  path is a fallback. It still leads the right-click menu, which is where
+ *  people reach for it on a project row. */
 function buildProjectActions(
   repoName: string,
   repoRoots: SectionRepoRoot[],
@@ -1026,7 +1071,14 @@ function buildProjectActions(
     })
   }
   if (onNewWorktree) {
-    out.push({ key: 'project-new', label: 'New worktree', icon: Plus, hotkey: 'newWorktree', onSelect: onNewWorktree })
+    out.push({
+      key: 'project-new',
+      label: 'New worktree',
+      icon: Plus,
+      hotkey: 'newWorktree',
+      alsoInMenu: true,
+      onSelect: onNewWorktree
+    })
   }
   return out
 }

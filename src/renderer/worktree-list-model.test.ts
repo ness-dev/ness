@@ -7,6 +7,7 @@ import {
   buildWorktreeListModel,
   homeHoldsActive,
   homeShowsTabs,
+  rowShowsTabs,
   mergeProjectOrder,
   planProjectDrop,
   UNIFIED_REPO_ROOT,
@@ -1224,5 +1225,98 @@ describe('homeShowsTabs', () => {
     const [pHeader, pRemote] = pinned.sections[0].homes
     expect(homeShowsTabs(pinned, pHeader)).toBe(true)
     expect(homeShowsTabs(pinned, pRemote)).toBe(true)
+  })
+})
+
+describe('rowShowsTabs', () => {
+  const model = buildWorktreeListModel(
+    input({
+      repoRoots: ['/repos/alpha', '/repos/beta'],
+      worktrees: [
+        wt({ path: '/repos/alpha', repoRoot: '/repos/alpha', isMain: true, branch: 'main' }),
+        wt({ path: '/w/a', repoRoot: '/repos/alpha' }),
+        wt({ path: '/w/b', repoRoot: '/repos/alpha' }),
+        wt({ path: '/repos/beta', repoRoot: '/repos/beta', isMain: true, branch: 'main' })
+      ],
+      activeWorktreeId: '/w/a',
+      pinnedOpenRepos: { '/repos/beta': true }
+    })
+  )
+  const [alpha, beta] = model.sections
+  const rowAt = (path: string) => alpha.groups.flatMap((g) => g.rows).find((r) => r.path === path)!
+  const opts = (o: Partial<Parameters<typeof rowShowsTabs>[2]> = {}) => ({
+    tabsExpansion: 'selected' as const,
+    activeWorktreeId: '/w/a',
+    compactProjects: false,
+    ...o
+  })
+
+  it("under 'selected', lists the active row plus the active and pinned projects' mains", () => {
+    expect(rowShowsTabs(model, rowAt('/w/a'), opts())).toBe(true)
+    expect(rowShowsTabs(model, rowAt('/w/b'), opts())).toBe(false)
+    expect(rowShowsTabs(model, alpha.homes[0], opts())).toBe(true)
+    expect(rowShowsTabs(model, beta.homes[0], opts())).toBe(true)
+  })
+
+  it('with compact project rows, lists a main only while it is the active row', () => {
+    const compact = opts({ compactProjects: true })
+    expect(rowShowsTabs(model, rowAt('/w/a'), compact)).toBe(true)
+    expect(rowShowsTabs(model, alpha.homes[0], compact)).toBe(false)
+    expect(rowShowsTabs(model, beta.homes[0], compact)).toBe(false)
+    expect(rowShowsTabs(model, alpha.homes[0], { ...compact, activeWorktreeId: '/repos/alpha' })).toBe(true)
+  })
+
+  it("'all' and 'never' ignore the compact rule", () => {
+    expect(rowShowsTabs(model, beta.homes[0], opts({ tabsExpansion: 'all', compactProjects: true }))).toBe(true)
+    expect(rowShowsTabs(model, rowAt('/w/a'), opts({ tabsExpansion: 'never' }))).toBe(false)
+  })
+})
+
+describe('unified "Projects" fold', () => {
+  const build = (projectsCollapsed: boolean, unifiedRepos = true) =>
+    buildWorktreeListModel(
+      input({
+        repoRoots: ['/repos/alpha', '/repos/beta'],
+        worktrees: [
+          wt({ path: '/repos/alpha', repoRoot: '/repos/alpha', isMain: true, branch: 'main' }),
+          wt({ path: '/w/a', repoRoot: '/repos/alpha' }),
+          wt({ path: '/repos/beta', repoRoot: '/repos/beta', isMain: true, branch: 'main' })
+        ],
+        unifiedRepos,
+        projectsCollapsed
+      })
+    )
+
+  it('folds the stacked project rows and skips them when numbering', () => {
+    const open = build(false)
+    expect(open.sections[0].homesCollapsed).toBe(false)
+    expect(open.numberedPaths).toEqual(['/repos/alpha', '/repos/beta', '/w/a'])
+    const folded = build(true)
+    expect(folded.sections[0].homesCollapsed).toBe(true)
+    expect(folded.numberedPaths).toEqual(['/w/a'])
+    expect(folded.orderedPaths).toEqual(open.orderedPaths)
+  })
+
+  it("exposes the homes' worst status for the folded header", () => {
+    const folded = buildWorktreeListModel(
+      input({
+        repoRoots: ['/repos/alpha', '/repos/beta'],
+        worktrees: [
+          wt({ path: '/repos/alpha', repoRoot: '/repos/alpha', isMain: true, branch: 'main' }),
+          wt({ path: '/w/a', repoRoot: '/repos/alpha' }),
+          wt({ path: '/repos/beta', repoRoot: '/repos/beta', isMain: true, branch: 'main' })
+        ],
+        tabsByWorktree: { '/repos/beta': [tab('t-beta')], '/w/a': [tab('t-a')] },
+        statuses: { 't-beta': 'needs-approval', 't-a': 'processing' },
+        unifiedRepos: true,
+        projectsCollapsed: true
+      })
+    )
+    expect(folded.sections[0].homesStatus).toBe('needs-approval')
+  })
+
+  it('never folds split sections', () => {
+    const split = build(true, false)
+    expect(split.sections.every((s) => !s.homesCollapsed)).toBe(true)
   })
 })

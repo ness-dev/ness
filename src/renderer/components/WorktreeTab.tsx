@@ -1,5 +1,5 @@
 import { memo, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactElement } from 'react'
-import { GitPullRequest, Loader2, TriangleAlert, Ghost, MoreHorizontal, Pin } from 'lucide-react'
+import { GitPullRequest, Loader2, TriangleAlert, Ghost, MoreHorizontal, Pin, Plus } from 'lucide-react'
 import type { PtyStatus, SidebarDetailPrefs } from '../types'
 import { Tooltip } from './Tooltip'
 import { RepoIcon, repoNameColor } from './RepoIcon'
@@ -19,6 +19,7 @@ import {
   buildRowActions,
   buildAliasActions,
   buildRowMenuEntries,
+  layoutRowMenu,
   type WorktreeRowAction,
   type WorktreeRowActionHandlers
 } from './worktree-row-actions'
@@ -51,6 +52,8 @@ interface WorktreeTabProps {
 
 export interface ProjectRowProps {
   name: string
+  /** One slim line, about the height of a worktree row. Desktop only. */
+  compact?: boolean
   collapsed?: boolean
   /** Worktree count, shown beside the name while collapsed. */
   count?: number
@@ -62,7 +65,8 @@ export interface ProjectRowProps {
   /** Absent in unified mode, where projects don't collapse individually. */
   onTogglePinnedOpen?: () => void
   /** Project-level actions (graph, remove, new worktree). Desktop shows
-   *  them as hover icons, or in the right-click menu when `menuOnly`;
+   *  them as hover icons, in the right-click menu when `menuOnly`, or both
+   *  when `alsoInMenu`;
    *  touch lists them all in the action sheet. */
   actions?: WorktreeRowAction[]
 }
@@ -159,21 +163,30 @@ export const WorktreeTab = memo(function WorktreeTab({
     dividerAt === -1
       ? [...mappedEntries, openIn]
       : [...mappedEntries.slice(0, dividerAt), openIn, ...mappedEntries.slice(dividerAt)]
-  // Project-level menu actions follow the worktree's own; destructive ones
-  // go below a rule, like "Remove worktree" does.
-  const projectMenu = project?.actions?.filter((a) => a.menuOnly) ?? []
   const toEntry = (a: WorktreeRowAction): ContextMenuEntry => ({
     label: a.label,
     onClick: () => a.onSelect(),
-    danger: a.tone === 'danger'
+    danger: a.tone === 'danger',
+    hotkey: a.hotkey
   })
-  const projectSafe = projectMenu.filter((a) => a.tone !== 'danger').map(toEntry)
-  const projectDanger = projectMenu.filter((a) => a.tone === 'danger').map(toEntry)
-  const menuItems: ContextMenuEntry[] = [
-    ...worktreeMenu,
-    ...projectSafe,
-    ...(projectDanger.length > 0 ? [{ separator: true as const }, ...projectDanger] : [])
-  ]
+  // "New worktree" leads the menu on every row, so right-clicking anywhere
+  // in a project starts one there. A project row takes it from its project
+  // actions (it's also the hover "+"); other rows from their own handler.
+  const menuActions: WorktreeRowAction[] = project
+    ? (project.actions ?? [])
+    : !deleting && actions.onNewWorktree
+      ? [
+          {
+            key: 'new-worktree',
+            label: 'New worktree',
+            icon: Plus,
+            hotkey: 'newWorktree',
+            alsoInMenu: true,
+            onSelect: actions.onNewWorktree
+          }
+        ]
+      : []
+  const menuItems = layoutRowMenu<ContextMenuEntry>(menuActions, worktreeMenu, toEntry)
 
   const onContextMenu = touch
     ? undefined
@@ -202,24 +215,29 @@ export const WorktreeTab = memo(function WorktreeTab({
     // Collapsed, the dot speaks for the whole project so an agent waiting on
     // you there isn't hidden; open, its worktrees show their own dots.
     const dotStatus = project.collapsedStatus ?? displayStatus
+    const compact = !touch && !!project.compact
+    // Compact rows are one line, so the pending-tool line is left out and
+    // the status dot (red for needs-approval) carries that signal instead.
+    const showHomePendingTool = showPendingTool && !compact
     return (
       <div
         data-sidebar-row={row.path}
         onClick={() => onSelect(row.path)}
         onContextMenu={onContextMenu}
-        className={`group flex items-center gap-2.5 px-2 transition-colors cursor-pointer ${
+        className={`group flex items-center ${compact ? 'gap-2' : 'gap-2.5'} px-2 transition-colors cursor-pointer ${
           // Fixed height whether or not the pending-tool line shows, so the
           // title sits centred and rows don't jump when main asks for approval.
-          touch ? 'min-h-14 py-2.5' : 'min-h-14 py-2'
+          // Compact never shows that line and is pinned to one slim line.
+          touch ? 'min-h-14 py-2.5' : compact ? 'h-8' : 'min-h-14 py-2'
         } ${isActive ? 'bg-surface text-fg-bright' : 'text-fg hover:bg-panel-raised'}`}
       >
         <span className="relative shrink-0 inline-flex">
-          <RepoIcon repoName={project.name} className="text-2xl" />
+          <RepoIcon repoName={project.name} className={compact ? 'text-base' : 'text-2xl'} />
           {/* A collapsed project's dot is the only sign of what's inside, so
               needs-approval also gets a diamond: red vs green alone is the
               hardest pair to tell apart. */}
           <span
-            className={`absolute -bottom-0.5 -right-0.5 w-2 h-2 ring-2 ring-panel ${STATUS_COLORS[dotStatus]} ${
+            className={`absolute -bottom-0.5 -right-0.5 ${compact ? 'w-1.5 h-1.5 ring-1' : 'w-2 h-2 ring-2'} ring-panel ${STATUS_COLORS[dotStatus]} ${
               project.collapsedStatus === 'needs-approval' ? 'rotate-45' : 'rounded-full'
             }`}
             title={project.collapsedStatus ? `Most urgent in ${project.name}: ${STATUS_LABELS[dotStatus]}` : STATUS_LABELS[dotStatus]}
@@ -238,7 +256,9 @@ export const WorktreeTab = memo(function WorktreeTab({
           ) : (
             <RowTooltip enabled={!touch} label={`${PROJECT_HOME_HINT} · ${worktree.branch}`}>
               <div className="flex items-center gap-1.5 min-w-0">
-                <span className="text-base font-semibold truncate text-fg-bright">{title}</span>
+                <span className={`font-semibold truncate text-fg-bright ${compact ? 'text-sm' : 'text-base'}`}>
+                  {title}
+                </span>
                 {project.collapsed && project.count !== undefined && project.count > 0 && (
                   <span className="shrink-0 text-xs text-faint">{project.count}</span>
                 )}
@@ -259,7 +279,7 @@ export const WorktreeTab = memo(function WorktreeTab({
               </div>
             </RowTooltip>
           )}
-          {showPendingTool && (
+          {showHomePendingTool && (
             <div className="text-xs text-danger truncate font-mono" title={formatPendingTool(pendingTool!)}>
               {formatPendingTool(pendingTool!)}
             </div>

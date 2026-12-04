@@ -26,6 +26,10 @@ export type SidebarDensity = 'compact' | 'comfy'
 /** Which sidebar worktree rows list their tabs as nested child rows. */
 export type SidebarTabsExpansion = 'never' | 'selected' | 'all'
 
+/** How tall each project's row is in the sidebar. `compact` is a single
+ *  slim line, and main's chats only list under it while you're on main. */
+export type SidebarProjectRows = 'full' | 'compact'
+
 /** Per-item toggles for the sidebar row's detail cluster. Each `true`
  *  means the item shows when it has data to show (e.g. `assignee` only
  *  renders when a PR actually has an assignee). Set to `false` to hide
@@ -373,6 +377,7 @@ export interface SettingsState {
   sidebarDensity: SidebarDensity
   sidebarDetails: SidebarDetailPrefsByMode
   sidebarTabsExpansion: SidebarTabsExpansion
+  sidebarProjectRows: SidebarProjectRows
   /** Set once the user dismisses the starter-task cards on the New
    *  worktree screen. One-way — there is no UI to bring them back, which
    *  is the point of a "don't show me this again" affordance. */
@@ -634,6 +639,7 @@ export type SettingsEvent =
   | { type: 'settings/mergeStrategyChanged'; payload: MergeStrategy }
   | { type: 'settings/sidebarDensityChanged'; payload: SidebarDensity }
   | { type: 'settings/sidebarTabsExpansionChanged'; payload: SidebarTabsExpansion }
+  | { type: 'settings/sidebarProjectRowsChanged'; payload: SidebarProjectRows }
   | { type: 'settings/sidebarDetailsChanged'; payload: SidebarDetailPrefsByMode }
   | { type: 'settings/newWorktreeAdvancedOpenChanged'; payload: boolean }
   | { type: 'settings/starterTasksDismissedChanged'; payload: boolean }
@@ -731,6 +737,7 @@ export const initialSettings: SettingsState = {
   sidebarDensity: 'comfy',
   sidebarDetails: DEFAULT_SIDEBAR_DETAILS,
   sidebarTabsExpansion: 'selected',
+  sidebarProjectRows: 'full',
   newWorktreeAdvancedOpen: false,
   starterTasksDismissed: false,
   claudeModel: null,
@@ -876,6 +883,7 @@ export const CLIENT_OWNED_SETTING_KEYS = [
   'sidebarDensity',
   'sidebarDetails',
   'sidebarTabsExpansion',
+  'sidebarProjectRows',
   'starterTasksDismissed',
   'newWorktreeAdvancedOpen',
   'autoUpdateEnabled',
@@ -930,6 +938,7 @@ export const CLIENT_OWNED_CONFIG_CHANNELS: ReadonlySet<string> = new Set([
   'config:setSidebarDensity',
   'config:setSidebarDetails',
   'config:setSidebarTabsExpansion',
+  'config:setSidebarProjectRows',
   'config:setStarterTasksDismissed',
   'config:setNewWorktreeAdvancedOpen',
   'config:setAutoUpdateEnabled',
@@ -1036,6 +1045,8 @@ export function settingsReducer(state: SettingsState, event: SettingsEvent): Set
       return { ...state, sidebarDensity: event.payload }
     case 'settings/sidebarTabsExpansionChanged':
       return { ...state, sidebarTabsExpansion: event.payload }
+    case 'settings/sidebarProjectRowsChanged':
+      return { ...state, sidebarProjectRows: event.payload }
     case 'settings/sidebarDetailsChanged':
       return { ...state, sidebarDetails: event.payload }
     case 'settings/newWorktreeAdvancedOpenChanged':

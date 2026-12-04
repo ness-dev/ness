@@ -1,5 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Check, ChevronRight } from 'lucide-react'
+import type { Action } from '../hotkeys'
+import { HotkeyBadge } from './HotkeyBadge'
 
 export interface ContextMenuSubItem {
   label: string
@@ -14,6 +16,8 @@ export interface ContextMenuItem {
   /** Omitted on items that only open a submenu. */
   onClick?: () => void
   danger?: boolean
+  /** Hotkey whose current binding is shown at the right edge. */
+  hotkey?: Action
   /** When present the item opens a nested menu on hover instead of firing. */
   submenu?: ContextMenuSubItem[]
 }
@@ -159,7 +163,7 @@ export function ContextMenu({ x, y, items, onClose }: ContextMenuProps): JSX.Ele
         ) : (
           <button
             key={i}
-            className={`block w-full text-left px-3 py-1.5 hover:bg-panel cursor-pointer ${
+            className={`flex items-center gap-3 w-full text-left px-3 py-1.5 hover:bg-panel cursor-pointer ${
               item.danger ? 'text-danger' : 'text-fg-bright'
             }`}
             onMouseEnter={() => setOpenSub(null)}
@@ -169,7 +173,8 @@ export function ContextMenu({ x, y, items, onClose }: ContextMenuProps): JSX.Ele
               onClose()
             }}
           >
-            {item.label}
+            <span className="flex-1">{item.label}</span>
+            {item.hotkey && <HotkeyBadge action={item.hotkey} />}
           </button>
         )
       )}

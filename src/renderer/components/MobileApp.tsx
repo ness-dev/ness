@@ -820,6 +820,7 @@ function WorktreePickerSheet({
             onSelectWorktree={onSelect}
             onToggleGroup={collapse.toggleGroup}
             onTogglePinnedOpen={collapse.togglePinnedOpen}
+            onToggleProjects={collapse.toggleProjects}
             onNewWorktree={onNewWorktree}
             onDismissPendingWorktree={onDismissPendingWorktree}
           />

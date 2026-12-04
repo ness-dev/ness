@@ -160,6 +160,9 @@ export interface Config {
   // Which sidebar worktree rows list their tabs underneath. Missing =
   // DEFAULT_SIDEBAR_TABS_EXPANSION.
   sidebarTabsExpansion?: 'never' | 'selected' | 'all'
+  // Height of each project's sidebar row. Missing =
+  // DEFAULT_SIDEBAR_PROJECT_ROWS.
+  sidebarProjectRows?: 'full' | 'compact'
   // Per-density detail-item toggles for the sidebar row. Compact and
   // comfy have independent toggle sets. Missing keys/modes fall back to
   // DEFAULT_SIDEBAR_DETAILS.
@@ -453,6 +456,7 @@ export const DEFAULT_WORKTREE_BASE: 'remote' | 'local' = 'remote'
 export const DEFAULT_MERGE_STRATEGY: 'squash' | 'merge-commit' | 'fast-forward' = 'squash'
 export const DEFAULT_SIDEBAR_DENSITY: 'compact' | 'comfy' = 'comfy'
 export const DEFAULT_SIDEBAR_TABS_EXPANSION: 'never' | 'selected' | 'all' = 'selected'
+export const DEFAULT_SIDEBAR_PROJECT_ROWS: 'full' | 'compact' = 'full'
 
 export const AVAILABLE_THEMES = [
   'dark',

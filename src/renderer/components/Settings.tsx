@@ -390,6 +390,7 @@ export function Settings({ onClose, onOpenGuide, onOpenMyWeek, initialSection }:
     sidebarDensity,
     sidebarDetails,
     sidebarTabsExpansion,
+    sidebarProjectRows,
     hasGithubToken: settingsHasToken,
     githubAuthSource: authSource,
     harnessStarred,
@@ -2092,6 +2093,29 @@ export function Settings({ onClose, onOpenGuide, onOpenMyWeek, initialSection }:
                   )
                 })}
               </div>
+
+              <h3 className="text-sm font-semibold text-fg-bright mt-6 mb-1">Project rows</h3>
+              <p className="text-xs text-dim mb-3">
+                Each project's row is its main checkout. Compact rows leave
+                more room for worktrees.
+              </p>
+              <label className="flex items-start gap-3 cursor-pointer py-1">
+                <input
+                  type="checkbox"
+                  checked={sidebarProjectRows === 'compact'}
+                  onChange={() =>
+                    void backend.setSidebarProjectRows(sidebarProjectRows === 'compact' ? 'full' : 'compact')
+                  }
+                  className="mt-0.5 icon-base accent-accent cursor-pointer"
+                />
+                <div className="flex-1">
+                  <div className="text-sm text-fg-bright">Compact project rows</div>
+                  <p className="text-xs text-dim mt-0.5">
+                    One slim line per project. Main's chats are listed under it
+                    only while you're on main.
+                  </p>
+                </div>
+              </label>
 
             </section>
 

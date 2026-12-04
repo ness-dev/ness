@@ -35,7 +35,7 @@ export function useTabsByWorktree(): Record<string, TerminalTab[]> {
  *  Inputs are merged upstream in `useMergedWorktrees`; see that file for
  *  why merging inputs beats concatenating per-backend models. */
 export function useWorktreeListModel(
-  collapse: Pick<WorktreeCollapseState, 'unifiedRepos' | 'pinnedOpenRepos' | 'isGroupCollapsed'>,
+  collapse: Pick<WorktreeCollapseState, 'unifiedRepos' | 'pinnedOpenRepos' | 'isGroupCollapsed' | 'projectsCollapsed'>,
   options: { assignOrdinals?: boolean; activeWorktreeId?: string | null } = {}
 ): WorktreeListModel {
   const base = useWorktreeListBase(collapse, options)
@@ -48,7 +48,7 @@ export function useWorktreeListModel(
  *  Callers that only need order and grouping (hotkeys) can use this
  *  directly and skip the accordion's per-switch churn. */
 export function useWorktreeListBase(
-  collapse: Pick<WorktreeCollapseState, 'unifiedRepos' | 'isGroupCollapsed'>,
+  collapse: Pick<WorktreeCollapseState, 'unifiedRepos' | 'isGroupCollapsed' | 'projectsCollapsed'>,
   options: { assignOrdinals?: boolean } = {}
 ): WorktreeListModel {
   const { assignOrdinals = true } = options
@@ -58,7 +58,7 @@ export function useWorktreeListBase(
   // own store: the order spans every backend fleet view shows.
   const projectOrder = useLocalAppState((s) => s.settings.sidebarProjectOrder)
 
-  const { unifiedRepos, isGroupCollapsed } = collapse
+  const { unifiedRepos, isGroupCollapsed, projectsCollapsed } = collapse
 
   return useMemo(
     () =>
@@ -83,9 +83,10 @@ export function useWorktreeListBase(
         unifiedRepos,
         isGroupCollapsed,
         assignOrdinals,
-        projectOrder
+        projectOrder,
+        projectsCollapsed
       }),
-    [merged, viewerLogin, unifiedRepos, isGroupCollapsed, assignOrdinals, projectOrder]
+    [merged, viewerLogin, unifiedRepos, isGroupCollapsed, assignOrdinals, projectOrder, projectsCollapsed]
   )
 }
 
