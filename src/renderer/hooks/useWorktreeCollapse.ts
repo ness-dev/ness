@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type Dispatch, type SetStateAction } from 'react'
 import type { GroupKey } from '../../shared/worktree-sort'
+import { UNIFIED_PROJECTS_COLLAPSE_KEY } from '../worktree-list-model'
 
 /** Per-client collapse / layout preferences for the worktree list. Renderer
  *  state by design (CLAUDE.md: per-viewer UI layout isn't slice state), but
@@ -16,6 +17,9 @@ export interface WorktreeCollapseState {
   isGroupCollapsed: (scope: string, key: GroupKey) => boolean
   toggleGroup: (scope: string, key: GroupKey) => void
   togglePinnedOpen: (scope: string) => void
+  /** Unified mode's "Projects" list is folded. */
+  projectsCollapsed: boolean
+  toggleProjects: () => void
 }
 
 /** Merged and snoozed start collapsed — they're archives, not workspaces. */
@@ -77,6 +81,14 @@ export function useWorktreeCollapse(): WorktreeCollapseState {
     })
   }, [])
 
+  const projectsCollapsed = !!collapsedGroups[UNIFIED_PROJECTS_COLLAPSE_KEY]
+  const toggleProjects = useCallback(() => {
+    setCollapsedGroups((prev) => ({
+      ...prev,
+      [UNIFIED_PROJECTS_COLLAPSE_KEY]: !prev[UNIFIED_PROJECTS_COLLAPSE_KEY]
+    }))
+  }, [])
+
   const togglePinnedOpen = useCallback((scope: string) => {
     setPinnedOpenRepos((prev) => ({ ...prev, [scope]: !prev[scope] }))
   }, [])
@@ -89,6 +101,8 @@ export function useWorktreeCollapse(): WorktreeCollapseState {
     setUnifiedRepos,
     isGroupCollapsed,
     toggleGroup,
-    togglePinnedOpen
+    togglePinnedOpen,
+    projectsCollapsed,
+    toggleProjects
   }
 }

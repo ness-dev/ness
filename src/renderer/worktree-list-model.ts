@@ -28,6 +28,10 @@ import type { DisplayStatus } from './worktree-row-style'
 /** Sentinel repoRoot for the single synthetic section used when the user has
  *  merged all repos into one list. */
 export const UNIFIED_REPO_ROOT = '__unified__'
+/** `collapsedGroups` key for unified mode's foldable "Projects" list. Lives
+ *  in the same map as the status groups so revealing a row works the same
+ *  way for both. */
+export const UNIFIED_PROJECTS_COLLAPSE_KEY = `${UNIFIED_REPO_ROOT}:projects`
 
 /** Highest Cmd+N switch ordinal the sidebar binds. */
 const MAX_ORDINALS = 9
@@ -142,6 +146,9 @@ export interface WorktreeRepoSectionModel {
    *  first; several in unified mode, where every project's row stacks at
    *  the top. */
   homes: WorktreeRowModel[]
+  /** Unified mode only: the stacked project rows are folded under their
+   *  "Projects" header. Always false for split sections. */
+  homesCollapsed: boolean
   /** `groups` minus the homes and the tail, empty groups dropped. */
   workGroups: WorktreeListGroupModel[]
   tail: WorktreeTailModel | null
@@ -216,6 +223,8 @@ export interface WorktreeListModelInput {
   /** The user's dragged project order, as section scope keys
    *  (`settings.sidebarProjectOrder`). See `applyProjectOrder`. */
   projectOrder?: readonly string[]
+  /** Unified mode's "Projects" list is folded. Ignored when split. */
+  projectsCollapsed?: boolean
 }
 
 /** Rolls a worktree's tabs up by `ROLLUP_STATUS_RANK`, plus the pending tool
@@ -276,7 +285,8 @@ export function buildWorktreeListBase(
     unifiedRepos,
     isGroupCollapsed,
     assignOrdinals = true,
-    projectOrder = EMPTY_ORDER
+    projectOrder = EMPTY_ORDER,
+    projectsCollapsed = false
   } = input
 
   const statusByPath: Record<string, PtyStatus> = {}
@@ -502,6 +512,7 @@ export function buildWorktreeListBase(
       worstStatus: worstOf([...homes, ...workGroups.flatMap((g) => g.rows)]),
       groups,
       homes,
+      homesCollapsed: bucket.repoRoot === UNIFIED_REPO_ROOT && projectsCollapsed,
       workGroups,
       tail,
       pending: sectionPending,
@@ -520,7 +531,7 @@ export function buildWorktreeListBase(
   for (const section of sections) {
     for (const row of section.homes) {
       orderedPaths.push(row.path)
-      numberedRows.push(row)
+      if (!section.homesCollapsed) numberedRows.push(row)
     }
     for (const group of section.workGroups) {
       for (const row of group.rows) {

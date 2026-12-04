@@ -404,7 +404,8 @@ function DesktopApp(): JSX.Element {
     setUnifiedRepos,
     isGroupCollapsed,
     toggleGroup,
-    togglePinnedOpen
+    togglePinnedOpen,
+    toggleProjects
   } = collapse
   // Two halves: hotkeys only need order + grouping, so they read the base
   // and don't rebuild their action map on every worktree switch.
@@ -2124,6 +2125,7 @@ function DesktopApp(): JSX.Element {
             width={effectiveSidebarWidth}
             onToggleGroup={toggleGroup}
             onTogglePinnedOpen={togglePinnedOpen}
+            onToggleProjects={toggleProjects}
             unifiedRepos={unifiedRepos}
             onToggleUnifiedRepos={() => setUnifiedRepos((v) => !v)}
             onCollapseSidebar={() => setSidebarVisible(false)}

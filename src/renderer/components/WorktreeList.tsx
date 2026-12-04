@@ -75,6 +75,8 @@ interface WorktreeListProps {
   onToggleGroup: (scope: string, key: GroupKey) => void
   /** Keep a project expanded while you work elsewhere. */
   onTogglePinnedOpen: (scope: string) => void
+  /** Fold unified mode's "Projects" list. Omit to always show it. */
+  onToggleProjects?: () => void
   onNewWorktree?: (repoRoot?: string) => void
   onDismissPendingWorktree?: (id: string) => void
   onContinueWorktree?: (worktreePath: string, newBranchName: string) => Promise<void>
@@ -156,6 +158,7 @@ export function WorktreeList({
   onCloseTab,
   onToggleGroup,
   onTogglePinnedOpen,
+  onToggleProjects,
   onNewWorktree,
   onDismissPendingWorktree,
   onContinueWorktree,
@@ -555,9 +558,19 @@ export function WorktreeList({
             ))
           }
         >
-          {/* Unified mode lists every project up top, then the shared groups. */}
-          {section.unified && section.homes.length > 0 && (
-            <div className="mb-2">
+          {/* Unified mode lists every project up top, folded under its own
+              header like a status group, then the shared groups. */}
+          {section.unified && section.homes.length > 0 && onToggleProjects && (
+            <GroupHeader
+              label="Projects"
+              count={section.homes.length}
+              collapsed={section.homesCollapsed}
+              touch={touch}
+              onToggle={onToggleProjects}
+            />
+          )}
+          {section.unified && section.homes.length > 0 && !(onToggleProjects && section.homesCollapsed) && (
+            <div className={onToggleProjects ? '' : 'mb-2'}>
               {section.homes.map((h) => {
                 const name = repoLabelFor(h.worktree.repoRoot)
                 return (

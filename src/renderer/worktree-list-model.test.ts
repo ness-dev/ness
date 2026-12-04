@@ -1271,3 +1271,34 @@ describe('rowShowsTabs', () => {
     expect(rowShowsTabs(model, rowAt('/w/a'), opts({ tabsExpansion: 'never' }))).toBe(false)
   })
 })
+
+describe('unified "Projects" fold', () => {
+  const build = (projectsCollapsed: boolean, unifiedRepos = true) =>
+    buildWorktreeListModel(
+      input({
+        repoRoots: ['/repos/alpha', '/repos/beta'],
+        worktrees: [
+          wt({ path: '/repos/alpha', repoRoot: '/repos/alpha', isMain: true, branch: 'main' }),
+          wt({ path: '/w/a', repoRoot: '/repos/alpha' }),
+          wt({ path: '/repos/beta', repoRoot: '/repos/beta', isMain: true, branch: 'main' })
+        ],
+        unifiedRepos,
+        projectsCollapsed
+      })
+    )
+
+  it('folds the stacked project rows and skips them when numbering', () => {
+    const open = build(false)
+    expect(open.sections[0].homesCollapsed).toBe(false)
+    expect(open.numberedPaths).toEqual(['/repos/alpha', '/repos/beta', '/w/a'])
+    const folded = build(true)
+    expect(folded.sections[0].homesCollapsed).toBe(true)
+    expect(folded.numberedPaths).toEqual(['/w/a'])
+    expect(folded.orderedPaths).toEqual(open.orderedPaths)
+  })
+
+  it('never folds split sections', () => {
+    const split = build(true, false)
+    expect(split.sections.every((s) => !s.homesCollapsed)).toBe(true)
+  })
+})
