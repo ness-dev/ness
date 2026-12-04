@@ -7,7 +7,8 @@ import type { PtyStatus, PRStatus } from './types'
 export type DisplayStatus = PtyStatus | 'merged'
 
 export const STATUS_COLORS: Record<DisplayStatus, string> = {
-  idle: 'bg-faint',
+  // invisible, not hidden: keep the slot so row text doesn't shift when status flips to idle
+  idle: 'invisible',
   processing: 'bg-success animate-pulse',
   waiting: 'bg-warning',
   'needs-approval': 'bg-danger animate-pulse',
