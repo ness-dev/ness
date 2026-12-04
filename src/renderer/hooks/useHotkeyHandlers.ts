@@ -5,7 +5,7 @@ import { resolveHotkeys, isEditableTarget, type Action, type HotkeyBinding } fro
 import { useHotkeys } from './useHotkeys'
 import { useDoubleTapShift } from './useDoubleTapShift'
 import { getGroupKey, type GroupKey } from '../../shared/worktree-sort'
-import { UNIFIED_PROJECTS_COLLAPSE_KEY, type WorktreeListModel } from '../worktree-list-model'
+import type { WorktreeListModel } from '../worktree-list-model'
 import { focusTerminalById } from '../components/XTerminal'
 import {
   useConnections,
@@ -146,14 +146,9 @@ export function useHotkeyHandlers(args: UseHotkeyHandlersArgs): {
     (wt: Worktree) => {
       // Selecting a worktree makes its project the active one, which opens
       // it, so only a collapsed status group can still hide it. Mains sit
-      // outside the groups entirely; in unified mode the only thing that
-      // can hide one is the folded "Projects" list.
-      if (wt.isMain) {
-        if (listModel.sections.some((s) => s.homesCollapsed && s.homes.some((h) => h.path === wt.path))) {
-          setCollapsedGroups((prev) => ({ ...prev, [UNIFIED_PROJECTS_COLLAPSE_KEY]: false }))
-        }
-        return
-      }
+      // outside the groups entirely, and unified mode's folded "Projects"
+      // list keeps the active main listed, so the fold is left alone.
+      if (wt.isMain) return
       // The model knows the real scope — a section merged across hosts keys
       // on `repo:<key>`, not on any one root.
       const section = listModel.sections.find((s) => s.groups.some((g) => g.rows.some((r) => r.path === wt.path)))
