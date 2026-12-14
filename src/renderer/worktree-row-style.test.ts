@@ -135,4 +135,8 @@ describe('status vocabulary', () => {
     expect(Object.keys(STATUS_COLORS).sort()).toEqual([...keys].sort())
     expect(Object.keys(STATUS_LABELS).sort()).toEqual([...keys].sort())
   })
+
+  it('hides the idle dot without collapsing its slot', () => {
+    expect(STATUS_COLORS.idle).toBe('invisible')
+  })
 })
