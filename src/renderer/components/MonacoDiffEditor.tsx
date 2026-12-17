@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react'
 import * as monaco from 'monaco-editor'
 import { detectMonacoLanguage } from '../monaco-setup'
-import { describeError } from '../error-details'
+import { safeDispose } from '../safe-dispose'
 
 interface MonacoDiffEditorProps {
   original: string
@@ -142,18 +142,7 @@ export function MonacoDiffEditor({
       // first fires "TextModel got disposed before DiffEditorWidget model
       // got reset" from Monaco's internal listeners and poisons the React
       // tree so subsequent diff tabs silently fail to render.
-      //
-      // A throw here must not escape. When this unmounts because its
-      // worktree was deleted, every boundary between here and the
-      // workspace is being deleted too, so React hands the error to
-      // app:root and the whole window goes to the crash screen.
-      try {
-        editor.dispose()
-      } catch (err) {
-        console.error(`[MonacoDiffEditor] diff editor failed to dispose\n${describeError(err)}`)
-      }
-      originalModel.dispose()
-      modifiedModel.dispose()
+      safeDispose('MonacoDiffEditor', editor, originalModel, modifiedModel)
       editorRef.current = null
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps

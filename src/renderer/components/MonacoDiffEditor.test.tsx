@@ -21,6 +21,7 @@ win.matchMedia ??= () => ({
   addListener() {},
   removeListener() {}
 })
+win.CSS ??= { escape: (s: string) => s.replace(/[^\w-]/g, (c) => `\\${c}`) }
 win.ResizeObserver ??= class {
   observe(): void {}
   unobserve(): void {}

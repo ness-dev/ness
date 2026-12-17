@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import * as monaco from 'monaco-editor'
 import { detectMonacoLanguage } from '../monaco-setup'
+import { safeDispose } from '../safe-dispose'
 import { assignTurnColors, hunkAtLine, type LochHunk, type LochSessionInfo } from '../../shared/loch'
 import { LochBlameCard } from './LochBlameCard'
 
@@ -268,8 +269,7 @@ export function MonacoEditor({
       // Dispose the editor before its model — reversing this order fires
       // "TextModel got disposed before ..." from Monaco's listeners.
       const model = editor.getModel()
-      editor.dispose()
-      model?.dispose()
+      safeDispose('MonacoEditor', editor, model)
       editorRef.current = null
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
