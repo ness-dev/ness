@@ -2,6 +2,7 @@ import { Component, type ErrorInfo, type ReactNode } from 'react'
 import { AlertTriangle, RotateCcw, Copy, Check, RefreshCw, MessageSquare } from 'lucide-react'
 import { openReportIssueFor } from './ReportIssueScreen'
 import { getBackend } from '../backend'
+import { describeError } from '../error-details'
 
 interface FallbackRenderProps {
   error: Error
@@ -31,7 +32,7 @@ function formatErrorDetails(label: string | undefined, error: Error, info: Error
     `Message: ${error.message}`,
     '',
     'Stack:',
-    error.stack ?? '(no stack)'
+    describeError(error)
   ]
   if (info?.componentStack) {
     parts.push('', 'Component stack:', info.componentStack.trim())
@@ -59,7 +60,7 @@ export class ErrorBoundary extends Component<Props, State> {
     }
     if (typeof logError === 'function') {
       try {
-        logError(label, error, info)
+        logError(label, { name: error.name, message: error.message, stack: describeError(error) }, info)
       } catch {
         console.error(`[ErrorBoundary:${label}]`, error, info)
       }
@@ -170,7 +171,7 @@ export class ErrorBoundary extends Component<Props, State> {
               <div>
                 <div className="text-xs uppercase tracking-wide text-dim mb-1">Stack</div>
                 <pre className="text-xs font-mono bg-app/60 border border-border rounded p-2 overflow-auto max-h-64 whitespace-pre">
-                  {error.stack ?? '(no stack)'}
+                  {describeError(error)}
                 </pre>
               </div>
               {info?.componentStack && (

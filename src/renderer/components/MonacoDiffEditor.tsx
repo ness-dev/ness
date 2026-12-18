@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 import * as monaco from 'monaco-editor'
 import { detectMonacoLanguage } from '../monaco-setup'
+import { safeDispose } from '../safe-dispose'
 
 interface MonacoDiffEditorProps {
   original: string
@@ -141,9 +142,7 @@ export function MonacoDiffEditor({
       // first fires "TextModel got disposed before DiffEditorWidget model
       // got reset" from Monaco's internal listeners and poisons the React
       // tree so subsequent diff tabs silently fail to render.
-      editor.dispose()
-      originalModel.dispose()
-      modifiedModel.dispose()
+      safeDispose('MonacoDiffEditor', editor, originalModel, modifiedModel)
       editorRef.current = null
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
