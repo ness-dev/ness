@@ -31,6 +31,7 @@ import { DeletingWorktreeScreen } from './components/DeletingWorktreeScreen'
 import { FirstRunTour } from './components/FirstRunTour'
 import { CenterEmptyState, centerEmptyMode } from './components/CenterEmptyState'
 import { pickInitialWorktree } from './initial-worktree'
+import { parseLastWorktreeMap, pickProjectWorktree } from './project-worktree'
 import { WorkspaceView } from './components/WorkspaceView'
 import { QuakeTerminal } from './components/QuakeTerminal'
 import { RightColumn } from './components/RightColumn'
@@ -98,6 +99,8 @@ if (typeof document !== 'undefined') {
 // sidebar fills whatever width is chosen, so the cap is a pure UX choice,
 // not an architectural one.
 const SIDEBAR_MAX_PX = 400
+const LAST_ACTIVE_WORKTREE_KEY = 'harness:lastActiveWorktree'
+const LAST_WORKTREE_BY_PROJECT_KEY = 'harness:lastWorktreeByRepo'
 
 // Top-level dispatcher. The desktop tree is large and stateful — we keep
 // it isolated in `DesktopApp` so a viewport flip (mobile↔desktop) doesn't
@@ -253,10 +256,13 @@ function DesktopApp(): JSX.Element {
     for (const w of worktrees) m[w.path] = w.repoRoot
     return m
   }, [worktrees])
-  // Initial focus = first worktree in the already-hydrated store.
-  const [activeWorktreeId, setActiveWorktreeId] = useState<string | null>(
-    () => worktrees[0]?.path ?? null
-  )
+  // Initial focus = the worktree open at last quit, else the first one in
+  // the already-hydrated store.
+  const [activeWorktreeId, setActiveWorktreeId] = useState<string | null>(() => {
+    const saved = localStorage.getItem(LAST_ACTIVE_WORKTREE_KEY)
+    if (saved && worktrees.some((w) => w.path === saved)) return saved
+    return worktrees[0]?.path ?? null
+  })
   // Switching worktrees re-renders the newly shown workspace and right
   // column, which can take a few frames. The sidebar reads this optimistic
   // copy so its highlight moves on the first frame, while the real switch
@@ -890,6 +896,7 @@ function DesktopApp(): JSX.Element {
       const pick = pickInitialWorktree({
         tourStep: tour.step,
         tourHomePath,
+        savedPath: localStorage.getItem(LAST_ACTIVE_WORKTREE_KEY),
         worktreePaths: worktrees.map((w) => w.path),
         tourBackendHasRows: worktrees.some((w) => fleetData.pathBackendId[w.path] === activeBackendId)
       })
@@ -1031,6 +1038,55 @@ function DesktopApp(): JSX.Element {
       )
     },
     [switchWorktree]
+  )
+
+  // Last active worktree per project, so a click on a project returns to
+  // where you were in it. Per-client focus like activeWorktreeId, kept in a
+  // ref because only the click handler reads it. Keyed by the sidebar's
+  // project: a section's scope for every root it merges, else the root.
+  // Entries for missing worktrees stay: a remote backend that connects
+  // late brings its worktrees back.
+  const lastWorktreeByProject = useRef<Record<string, string> | null>(null)
+  if (lastWorktreeByProject.current === null) {
+    lastWorktreeByProject.current = parseLastWorktreeMap(localStorage.getItem(LAST_WORKTREE_BY_PROJECT_KEY))
+  }
+  const projectKeyByRoot = useMemo(() => {
+    const out: Record<string, string> = {}
+    for (const section of worktreeListModel.sections) {
+      if (section.unified) continue
+      for (const r of section.repoRoots) out[r.repoRoot] = section.scope
+    }
+    return out
+  }, [worktreeListModel.sections])
+  // The model's root also covers a pending creation, so a click on its
+  // project counts as a click inside it.
+  const openRoot = worktreeListModel.activeRepoRoot
+  const activeProjectKey = openRoot ? (projectKeyByRoot[openRoot] ?? openRoot) : null
+  // The key is a dependency so a worktree selected before the list knows
+  // its repo is recorded once it does.
+  useEffect(() => {
+    if (!activeWorktreeId || isPendingId(activeWorktreeId) || !activeProjectKey) return
+    localStorage.setItem(LAST_ACTIVE_WORKTREE_KEY, activeWorktreeId)
+    const map = lastWorktreeByProject.current!
+    if (map[activeProjectKey] === activeWorktreeId) return
+    map[activeProjectKey] = activeWorktreeId
+    localStorage.setItem(LAST_WORKTREE_BY_PROJECT_KEY, JSON.stringify(map))
+  }, [activeWorktreeId, activeProjectKey])
+
+  const handleOpenProject = useCallback(
+    (homePath: string) => {
+      const root = worktreeRepoByPath[homePath]
+      const key = root ? (projectKeyByRoot[root] ?? root) : null
+      handleSidebarSelectWorktree(
+        pickProjectWorktree({
+          homePath,
+          remembered: key ? lastWorktreeByProject.current?.[key] : undefined,
+          activeInProject: key !== null && key === activeProjectKey,
+          worktreePaths: worktrees.map((w) => w.path)
+        })
+      )
+    },
+    [worktreeRepoByPath, projectKeyByRoot, activeProjectKey, worktrees, handleSidebarSelectWorktree]
   )
 
   const handleSidebarSelectTab = useCallback(
@@ -2098,6 +2154,7 @@ function DesktopApp(): JSX.Element {
             onDismissHistoryPrompt={dismissHistoryPrompt}
             agentCount={agentWorktreeCount}
             onSelectWorktree={handleSidebarSelectWorktree}
+            onOpenProject={handleOpenProject}
             pathBackendId={fleetData.pathBackendId}
             originByPath={originByPath}
             onSelectTab={handleSidebarSelectTab}

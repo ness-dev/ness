@@ -64,6 +64,9 @@ interface WorktreeListProps {
   onStartAliasEdit: (path: string) => void
   onEndAliasEdit: () => void
   onSelectWorktree: (path: string) => void
+  /** A click on a project, given its main worktree's path. Defaults to
+   *  selecting main. */
+  onOpenProject?: (homePath: string) => void
   /** Owning backend per worktree path, so nested tab rows read the right
    *  store. The sidebar sits above every BackendScope. */
   pathBackendId?: Record<string, string>
@@ -153,6 +156,7 @@ export function WorktreeList({
   onStartAliasEdit,
   onEndAliasEdit,
   onSelectWorktree,
+  onOpenProject,
   pathBackendId,
   originByPath,
   onSelectTab,
@@ -318,7 +322,7 @@ export function WorktreeList({
       isEditingAlias={editingAliasPath === row.path}
       actions={rowActionsFor(row)}
       originLabel={originByPath?.[row.path]}
-      onSelect={onSelectWorktree}
+      onSelect={project && onOpenProject ? onOpenProject : onSelectWorktree}
       onStartAliasEdit={onStartAliasEdit}
       onEndAliasEdit={onEndAliasEdit}
     />
@@ -526,7 +530,7 @@ export function WorktreeList({
           dropLine={drag.dropLine?.scope === section.scope ? drag.dropLine.edge : null}
           registerEl={drag.registerEl}
           focusable={!!home}
-          onOpen={home ? () => onSelectWorktree(home.path) : undefined}
+          onOpen={home ? () => (onOpenProject ?? onSelectWorktree)(home.path) : undefined}
           onMove={(by) => moveSection(section.scope, by)}
           header={
           /* Every real project gets a row, even when it's the only one.

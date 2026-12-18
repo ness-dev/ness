@@ -27,6 +27,7 @@ interface SidebarProps {
   /** Non-main worktrees. Used to decide whether to show the "spawn your first agent" nudge. */
   agentCount: number
   onSelectWorktree: (path: string) => void
+  onOpenProject?: (homePath: string) => void
   pathBackendId?: Record<string, string>
   originByPath?: Record<string, string>
   onSelectTab: (worktreePath: string, paneId: string, tabId: string) => void
@@ -77,6 +78,7 @@ export function Sidebar({
   onDismissHistoryPrompt,
   agentCount,
   onSelectWorktree,
+  onOpenProject,
   pathBackendId,
   originByPath,
   onSelectTab,
@@ -219,6 +221,7 @@ export function Sidebar({
             onStartAliasEdit={onStartAliasEdit}
             onEndAliasEdit={onEndAliasEdit}
             onSelectWorktree={onSelectWorktree}
+            onOpenProject={onOpenProject}
             pathBackendId={pathBackendId}
             originByPath={originByPath}
             onSelectTab={onSelectTab}
