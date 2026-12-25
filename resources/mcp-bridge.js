@@ -969,8 +969,75 @@ const TOOLS = [
       },
       required: ['shell_id']
     }
+  },
+  {
+    name: 'list_simulator_tabs',
+    description:
+      'List the iOS Simulator tabs open in the SAME worktree as the calling agent. Returns [{id, udid, deviceName, status}]. A tab with udid null has no device chosen yet; ask the user to pick one in the tab. Use the ids with sim_screenshot, sim_tap, sim_swipe and sim_button.',
+    inputSchema: { type: 'object', properties: {} }
+  },
+  {
+    name: 'sim_screenshot',
+    description:
+      "Screenshot an iOS Simulator tab in this worktree. Returns a JPEG of the device screen, downscaled to about 1000px on its long side. sim_tap and sim_swipe take coordinates in this screenshot's pixels, so read positions off the most recent screenshot." +
+      EMBED_DESCRIPTION_SENTENCE,
+    inputSchema: {
+      type: 'object',
+      properties: { tab_id: { type: 'string', description: 'Simulator tab id from list_simulator_tabs.' } },
+      required: ['tab_id']
+    }
+  },
+  {
+    name: 'sim_tap',
+    description: 'Tap the iOS Simulator screen at (x, y), in pixels of the most recent sim_screenshot.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        tab_id: { type: 'string', description: 'Simulator tab id from list_simulator_tabs.' },
+        x: { type: 'number', description: 'X in sim_screenshot pixels.' },
+        y: { type: 'number', description: 'Y in sim_screenshot pixels.' }
+      },
+      required: ['tab_id', 'x', 'y']
+    }
+  },
+  {
+    name: 'sim_swipe',
+    description:
+      'Drag a finger across the iOS Simulator screen, in pixels of the most recent sim_screenshot. Scroll a list by swiping against the scroll direction; swipe up from the very bottom edge to go home.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        tab_id: { type: 'string', description: 'Simulator tab id from list_simulator_tabs.' },
+        from_x: { type: 'number' },
+        from_y: { type: 'number' },
+        to_x: { type: 'number' },
+        to_y: { type: 'number' },
+        duration_ms: { type: 'number', description: 'Gesture length. Default 300, max 5000.' }
+      },
+      required: ['tab_id', 'from_x', 'from_y', 'to_x', 'to_y']
+    }
+  },
+  {
+    name: 'sim_button',
+    description: 'Press a hardware button on the iOS Simulator.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        tab_id: { type: 'string', description: 'Simulator tab id from list_simulator_tabs.' },
+        button: { type: 'string', enum: ['home', 'lock', 'volumeUp', 'volumeDown', 'siri'] }
+      },
+      required: ['tab_id', 'button']
+    }
   }
 ]
+
+const SIMULATOR_TOOLS = new Set([
+  'list_simulator_tabs',
+  'sim_screenshot',
+  'sim_tap',
+  'sim_swipe',
+  'sim_button'
+])
 
 const VIEW_BROWSER_TOOLS = new Set([
   'list_browser_tabs',
@@ -1026,7 +1093,10 @@ async function getToolPerms() {
     // default — and matching the browser gates' permissive-on-failure
     // posture rather than hiding a feature the user has enabled.
     tabNaming: s.tabNaming || { enabled: true },
-    reviews: s.reviews || { enabled: false }
+    reviews: s.reviews || { enabled: false },
+    // Off unless the server says it has simulators: older servers and
+    // non-Mac hosts can't serve these tools at all.
+    simulator: s.simulator || { available: false }
   }
 }
 
@@ -1046,6 +1116,7 @@ async function getRendersMarkdown() {
 
 function filterToolsByPerms(tools, perms) {
   return tools.filter((t) => {
+    if (SIMULATOR_TOOLS.has(t.name)) return perms.simulator.available === true
     if (MESSAGING_TOOLS.has(t.name)) return perms.messaging.enabled
     if (t.name === 'set_tab_name') return perms.tabNaming.enabled !== false
     if (t.name === 'request_review') return perms.reviews.enabled === true
@@ -1632,6 +1703,42 @@ async function handleToolCall(name, args) {
         : `[${r.matchCount} matches]`
     }
     return output
+  }
+  if (name === 'list_simulator_tabs') {
+    const r = await callControl('GET', '/simulator/tabs')
+    return JSON.stringify(r.tabs || [], null, 2)
+  }
+  if (name === 'sim_screenshot') {
+    if (!args || !args.tab_id) throw new Error('tab_id is required')
+    const r = await callControl('GET', '/simulator/screenshot?' + new URLSearchParams({ tabId: args.tab_id }))
+    if (!r || !r.data) throw new Error(r && r.error ? r.error : 'simulator screenshot failed')
+    const content = [
+      { type: 'image', data: r.data, mimeType: r.mimeType || 'image/jpeg' },
+      { type: 'text', text: r.width + 'x' + r.height + ' px' + (r.path ? '. Saved to ' + r.path : '') }
+    ]
+    return { content }
+  }
+  if (name === 'sim_tap') {
+    if (!args || !args.tab_id) throw new Error('tab_id is required')
+    await callControl('POST', '/simulator/tap', { tabId: args.tab_id, x: args.x, y: args.y })
+    return 'tapped (' + args.x + ', ' + args.y + ')'
+  }
+  if (name === 'sim_swipe') {
+    if (!args || !args.tab_id) throw new Error('tab_id is required')
+    await callControl('POST', '/simulator/swipe', {
+      tabId: args.tab_id,
+      fromX: args.from_x,
+      fromY: args.from_y,
+      toX: args.to_x,
+      toY: args.to_y,
+      durationMs: args.duration_ms
+    })
+    return 'swiped (' + args.from_x + ', ' + args.from_y + ') → (' + args.to_x + ', ' + args.to_y + ')'
+  }
+  if (name === 'sim_button') {
+    if (!args || !args.tab_id) throw new Error('tab_id is required')
+    await callControl('POST', '/simulator/button', { tabId: args.tab_id, button: args.button })
+    return 'pressed ' + args.button
   }
   if (name === 'kill_shell') {
     if (!args || !args.shell_id) throw new Error('shell_id is required')

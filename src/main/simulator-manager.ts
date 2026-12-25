@@ -124,6 +124,10 @@ export class SimulatorManager {
   /** Last device each tab was reconciled with, including tabs without a
    *  session yet; subscribe() needs it to know what to start. */
   private tabDevices = new Map<string, string | undefined>()
+  /** Viewers of tabs that have no device yet, or that subscribed before the
+   *  first reconcile (boot races the availability probe). Promoted to real
+   *  subscribers once the tab has a device. */
+  private pendingSubscribers = new Map<string, Set<string>>()
   private available = false
 
   constructor(private readonly opts: SimulatorManagerOptions) {}
@@ -180,6 +184,7 @@ export class SimulatorManager {
     for (const tabId of [...this.tabDevices.keys()]) {
       if (!tabs.has(tabId)) {
         this.tabDevices.delete(tabId)
+        this.pendingSubscribers.delete(tabId)
         this.dropSession(tabId)
         this.opts.dispatch({ type: 'simulator/tabRemoved', payload: tabId })
       }
@@ -205,11 +210,21 @@ export class SimulatorManager {
         this.setState(tabId, { status: 'idle' })
       }
     }
+    for (const [tabId, clients] of [...this.pendingSubscribers]) {
+      if (!this.tabDevices.get(tabId)) continue
+      this.pendingSubscribers.delete(tabId)
+      for (const clientId of clients) this.subscribe(clientId, tabId)
+    }
   }
 
   subscribe(clientId: string, tabId: string): void {
     const udid = this.tabDevices.get(tabId)
-    if (!udid) return
+    if (!udid) {
+      let pending = this.pendingSubscribers.get(tabId)
+      if (!pending) this.pendingSubscribers.set(tabId, (pending = new Set()))
+      pending.add(clientId)
+      return
+    }
     const session = this.ensureSession(tabId, udid)
     session.subscribers.add(clientId)
     if (session.stopTimer) {
@@ -225,6 +240,7 @@ export class SimulatorManager {
   }
 
   unsubscribe(clientId: string, tabId: string): void {
+    this.pendingSubscribers.get(tabId)?.delete(clientId)
     const session = this.sessions.get(tabId)
     if (!session) return
     session.subscribers.delete(clientId)
@@ -232,6 +248,7 @@ export class SimulatorManager {
   }
 
   unsubscribeClient(clientId: string): void {
+    for (const pending of this.pendingSubscribers.values()) pending.delete(clientId)
     for (const session of this.sessions.values()) {
       if (session.subscribers.delete(clientId)) this.scheduleIdleStop(session)
     }

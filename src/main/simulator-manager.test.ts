@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
-import { HelperRecordParser, parseSimctlDevices } from './simulator-manager'
+import { HelperRecordParser, SimulatorManager, parseSimctlDevices } from './simulator-manager'
+import type { StateEvent } from '../shared/state'
 
 function record(type: string, payload: Buffer): Buffer {
   const header = Buffer.alloc(5)
@@ -67,5 +68,39 @@ describe('parseSimctlDevices', () => {
     const devices = parseSimctlDevices(json)
     expect(devices.map((d) => d.udid)).toEqual(['C', 'B', 'A'])
     expect(devices[0].runtime).toBe('iOS 27.0')
+  })
+})
+
+describe('SimulatorManager', () => {
+  function makeManager(): { manager: SimulatorManager; events: StateEvent[] } {
+    const events: StateEvent[] = []
+    const manager = new SimulatorManager({
+      helperPath: '/nonexistent/ness-sim',
+      dispatch: (e) => events.push(e),
+      sendSignal: () => undefined,
+      log: () => undefined
+    })
+    return { manager, events }
+  }
+
+  it('keeps a subscription that arrives before the tab is reconciled', () => {
+    const { manager, events } = makeManager()
+    manager.subscribe('client-1', 'sim-1')
+    expect(events).toEqual([])
+    manager.reconcile(new Map([['sim-1', 'UDID-1']]))
+    // Not available on this host (never probed), so starting reports an
+    // error; what matters is that the early subscriber triggered a start.
+    const last = events[events.length - 1]
+    expect(last).toMatchObject({
+      type: 'simulator/tabStateChanged',
+      payload: { tabId: 'sim-1', state: { status: 'error' } }
+    })
+  })
+
+  it('drops tab state when the tab leaves the pane tree', () => {
+    const { manager, events } = makeManager()
+    manager.reconcile(new Map([['sim-1', undefined]]))
+    manager.reconcile(new Map())
+    expect(events[events.length - 1]).toEqual({ type: 'simulator/tabRemoved', payload: 'sim-1' })
   })
 })

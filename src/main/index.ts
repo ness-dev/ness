@@ -6557,6 +6557,35 @@ async function runBoot(): Promise<void> {
         )
       }
     },
+    simulator: {
+      isAvailable: () => simulatorManager.isAvailable(),
+      listTabsForWorktree: (wtPath) => {
+        const tree = store.getSnapshot().state.terminals.panes[wtPath]
+        if (!tree) return []
+        const byTab = store.getSnapshot().state.simulator.byTab
+        return getLeaves(tree).flatMap((leaf) =>
+          leaf.tabs
+            .filter((t) => t.type === 'simulator')
+            .map((t) => ({
+              id: t.id,
+              udid: t.simulatorUdid ?? null,
+              deviceName: byTab[t.id]?.deviceName ?? null,
+              status: byTab[t.id]?.status ?? 'idle'
+            }))
+        )
+      },
+      getTabWorktree: (tabId) => {
+        for (const [wtPath, tree] of Object.entries(store.getSnapshot().state.terminals.panes)) {
+          if (getLeaves(tree).some((leaf) => leaf.tabs.some((t) => t.id === tabId && t.type === 'simulator'))) {
+            return wtPath
+          }
+        }
+        return null
+      },
+      captureFrame: (tabId) => simulatorManager.captureFrame(tabId),
+      touch: (tabId, phase, x, y) => simulatorManager.touch(tabId, phase, x, y),
+      button: (tabId, button) => simulatorManager.button(tabId, button)
+    },
     browser: {
       listTabsForWorktree: (wtPath) => {
         const ids = browserManager.listTabsForWorktree(wtPath)
