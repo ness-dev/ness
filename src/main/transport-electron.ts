@@ -5,7 +5,7 @@
 // single abstraction. A future ServerTransport implementation (WebSocket,
 // SSH stdio) slots in here without any call site above needing to change.
 
-import { BrowserWindow, ipcMain, type WebContents } from 'electron'
+import { BrowserWindow, ipcMain, webContents, type WebContents } from 'electron'
 import { randomUUID } from 'crypto'
 import { stripSnapshotForWire, type StateEvent } from '../shared/state'
 import type {
@@ -116,6 +116,16 @@ export class ElectronServerTransport implements ServerTransport {
       const wc = win.webContents
       if (wc.isDestroyed()) continue
       wc.send(name, ...args)
+    }
+  }
+
+  sendSignalTo(clientIds: Iterable<string>, name: string, ...args: unknown[]): void {
+    const wanted = new Set(clientIds)
+    if (wanted.size === 0) return
+    for (const [wcId, clientId] of this.clientIdByWebContentsId) {
+      if (!wanted.has(clientId)) continue
+      const wc = webContents.fromId(wcId)
+      if (wc && !wc.isDestroyed()) wc.send(name, ...args)
     }
   }
 

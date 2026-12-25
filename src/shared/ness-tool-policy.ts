@@ -97,6 +97,12 @@ export const NESS_AUTO_ALLOWED_TOOLS: readonly string[] = [
   'scroll_tab',
   'show_cursor',
   'set_tab_viewport',
+  // iOS Simulator tabs
+  'list_simulator_tabs',
+  'sim_screenshot',
+  'sim_tap',
+  'sim_swipe',
+  'sim_button',
   // Shell tabs (reading and stopping; starting one is create_shell)
   'list_shells',
   'read_shell_output',

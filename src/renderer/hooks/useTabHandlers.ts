@@ -94,6 +94,14 @@ export function useTabHandlers({
     [appendTabToPane]
   )
 
+  const handleAddSimulatorTab = useCallback(
+    (worktreePath: string, paneId?: string) => {
+      const id = `simulator-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+      appendTabToPane(worktreePath, { id, type: 'simulator', label: 'Simulator' }, paneId)
+    },
+    [appendTabToPane]
+  )
+
   const handleAddJsonClaudeTab = useCallback(
     (worktreePath: string, paneId?: string) => {
       // Chat (json-claude) tabs use a UUID for both tab id and session id
@@ -426,6 +434,7 @@ export function useTabHandlers({
     handleAddTerminalTab,
     handleAddAgentTab,
     handleAddBrowserTab,
+    handleAddSimulatorTab,
     handleAddJsonClaudeTab,
     handleConvertTabType,
     handleCloseTab,

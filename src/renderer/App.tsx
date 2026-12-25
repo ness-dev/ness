@@ -980,6 +980,7 @@ function DesktopApp(): JSX.Element {
     handleAddTerminalTab,
     handleAddAgentTab,
     handleAddBrowserTab,
+    handleAddSimulatorTab,
     handleAddJsonClaudeTab,
     handleConvertTabType,
     handleCloseTab,
@@ -2205,6 +2206,7 @@ function DesktopApp(): JSX.Element {
                   defaultAgent={effectiveDefaultAgent}
                   onAddAgentTab={handleAddAgentTabWithDefault}
                   onAddBrowserTab={handleAddBrowserTab}
+                  onAddSimulatorTab={handleAddSimulatorTab}
                   onAddJsonClaudeTab={handleAddJsonClaudeTab}
                   onConvertTabType={handleConvertTabType}
                   defaultClaudeTabType={settings.defaultClaudeTabType}

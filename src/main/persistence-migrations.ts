@@ -18,7 +18,7 @@ import type { AgentKind } from '../shared/state/terminals'
 
 export interface PersistedTab {
   id: string
-  type: 'agent' | 'shell' | 'browser' | 'json-claude' | 'review' | 'file' | 'diff'
+  type: 'agent' | 'shell' | 'browser' | 'json-claude' | 'review' | 'file' | 'diff' | 'simulator'
   label: string
   agentKind?: AgentKind
   sessionId?: string
@@ -27,6 +27,8 @@ export interface PersistedTab {
   providerSessionId?: string
   /** For browser tabs: last URL so we can restore the tab on reload. */
   url?: string
+  /** For simulator tabs: the device UDID the tab shows. */
+  simulatorUdid?: string
   /** For shell tabs: the command the tab was created with (agent-spawned).
    *  Kept for display only — restored tabs do not re-run it. */
   command?: string

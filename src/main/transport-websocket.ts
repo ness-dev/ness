@@ -187,6 +187,19 @@ export class WebSocketServerTransport implements ServerTransport {
     }
   }
 
+  sendSignalTo(clientIds: Iterable<string>, name: string, ...args: unknown[]): void {
+    const wanted = new Set(clientIds)
+    if (wanted.size === 0) return
+    let data: string | null = null
+    for (const ws of this.sockets) {
+      if (ws.readyState !== ws.OPEN) continue
+      const id = this.clientIdBySocket.get(ws)
+      if (!id || !wanted.has(id)) continue
+      data ??= JSON.stringify({ t: 'sig', name, args } satisfies ServerFrame)
+      ws.send(data)
+    }
+  }
+
   onClientDisconnect(callback: (clientId: string) => void): void {
     this.disconnectCallbacks.push(callback)
   }

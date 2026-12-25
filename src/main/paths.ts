@@ -103,3 +103,14 @@ export function resolveBundledMcpScript(name: string): string {
   if (detectRuntime() === 'node') return join(__dirname, '..', 'mcp', name)
   return join(loadElectronApp().getAppPath(), 'resources', name)
 }
+
+/** Native helper binaries built by scripts/build-*.mjs. Packaged builds get
+ *  them via electron-builder `extraResources`; dev builds read them from
+ *  resources/bin/ (gitignored). Headless tarballs don't bundle any yet, so
+ *  the `node` runtime looks beside the bundle and callers must cope with a
+ *  missing file. */
+export function resolveBundledBinary(name: string): string {
+  if (isPackaged()) return join(process.resourcesPath, name)
+  if (detectRuntime() === 'node') return join(__dirname, '..', 'bin', name)
+  return join(loadElectronApp().getAppPath(), 'resources', 'bin', name)
+}

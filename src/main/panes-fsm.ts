@@ -637,6 +637,21 @@ export class PanesFSM {
     this.commit(wtPath, updated)
   }
 
+  /** Point a simulator tab at a device (or back at its picker with ''). */
+  setTabSimulatorDevice(wtPath: string, tabId: string, udid: string): boolean {
+    const tree = this.getTree(wtPath)
+    if (!tree) return false
+    const leaf = findLeafByTabId(tree, tabId)
+    const tab = leaf?.tabs.find((t) => t.id === tabId)
+    if (!tab || tab.type !== 'simulator') return false
+    this.store.dispatch({
+      type: 'terminals/tabSimulatorDeviceChanged',
+      payload: { worktreePath: wtPath, tabId, udid }
+    })
+    this.opts.persist(this.buildPersistPayload())
+    return true
+  }
+
   /** Returns whether the rename landed. An agent rename is refused when
    *  the user has named the tab themselves, and the control server needs
    *  to tell the agent that so it stops trying. */
@@ -927,7 +942,8 @@ export class PanesFSM {
       !sourceType ||
       sourceType === 'agent' ||
       sourceType === 'shell' ||
-      sourceType === 'browser'
+      sourceType === 'browser' ||
+      sourceType === 'simulator'
 
     let tab: TerminalTab
     if (shouldShell) {

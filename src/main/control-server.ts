@@ -1,4 +1,5 @@
 import { createServer, IncomingMessage, ServerResponse } from 'http'
+import { SIMULATOR_BUTTONS, type SimulatorButton } from '../shared/simulator'
 import { randomBytes, randomUUID } from 'crypto'
 import { normalizeTabLabel, type AgentKind } from '../shared/state/terminals'
 import { addWorktree, listWorktrees, defaultWorktreeDir, WorktreeInfo } from './worktree'
@@ -43,6 +44,24 @@ export interface BrowserTabSummary {
   title: string
   /** Emulated viewport, when the tab isn't rendering at its pane size. */
   viewport?: BrowserViewport | null
+}
+
+export interface SimulatorTabSummary {
+  id: string
+  udid: string | null
+  deviceName: string | null
+  status: string
+}
+
+/** iOS Simulator tabs (SimulatorManager). Touch coordinates are normalized
+ *  0..1; the routes convert from screenshot pixels. */
+export interface SimulatorQueries {
+  isAvailable: () => boolean
+  listTabsForWorktree: (wtPath: string) => SimulatorTabSummary[]
+  getTabWorktree: (tabId: string) => string | null
+  captureFrame: (tabId: string) => Promise<{ data: Buffer; width: number; height: number } | null>
+  touch: (tabId: string, phase: 'down' | 'move' | 'up', x: number, y: number) => boolean
+  button: (tabId: string, button: SimulatorButton) => boolean
 }
 
 export interface BrowserQueries {
@@ -277,6 +296,8 @@ export interface ControlServerDeps {
   /** Alias + PR-derived sidebar grouping for one worktree. */
   getWorktreeStatus: (worktree: WorktreeInfo) => WorktreeStatusInfo
   browser: BrowserQueries
+  /** Absent in tests and hosts that never offer Simulator tabs. */
+  simulator?: SimulatorQueries
   shell: ShellQueries
   messaging: MessagingQueries
   subscriptions: SubscriptionQueries
@@ -796,6 +817,10 @@ async function handleRequest(
       clamped: applied && submitted.trim() !== stored,
       ...(applied ? {} : { reason: 'user-set' })
     })
+  }
+
+  if (path.startsWith('/simulator/')) {
+    return handleSimulatorRoute(req, res, url, path, deps)
   }
 
   // Browser MCP endpoints. Every call is scoped to the caller's worktree
@@ -1486,7 +1511,8 @@ async function handleRequest(
       conversationFork: { enabled: deps.getConversationForkEnabled() },
       messaging: { enabled: deps.messaging.isEnabled() },
       tabNaming: { enabled: deps.getAgentTabNamingEnabled() },
-      reviews: { enabled: deps.getAgentReviewsEnabled() }
+      reviews: { enabled: deps.getAgentReviewsEnabled() },
+      simulator: { available: deps.simulator?.isAvailable() ?? false }
     })
   }
 
@@ -1548,4 +1574,116 @@ function readJson(req: IncomingMessage): Promise<Record<string, unknown>> {
     })
     req.on('error', reject)
   })
+}
+
+const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
+
+/** iOS Simulator MCP endpoints. Scoped to the caller's worktree like the
+ *  browser ones. Tap/swipe coordinates are pixels in the most recent
+ *  sim_screenshot, so an agent can pass what it sees straight through. */
+async function handleSimulatorRoute(
+  req: IncomingMessage,
+  res: ServerResponse,
+  url: URL,
+  path: string,
+  deps: ControlServerDeps
+): Promise<void> {
+  const { scope, terminalId } = resolveScope(req, deps)
+  if (!terminalId) {
+    return sendJson(res, 400, { error: 'X-Harness-Terminal-Id header required' })
+  }
+  if (!scope) {
+    return sendJson(res, 404, { error: 'caller terminal is not associated with a worktree' })
+  }
+  const sim = deps.simulator
+  if (!sim || !sim.isAvailable()) {
+    return sendJson(res, 404, {
+      error: 'iOS Simulator is not available on this machine (needs macOS with Xcode)'
+    })
+  }
+  const callerWorktree = scope.worktreePath
+  if (req.method === 'GET' && path === '/simulator/tabs') {
+    return sendJson(res, 200, { tabs: sim.listTabsForWorktree(callerWorktree) })
+  }
+
+  const body = req.method === 'POST' ? await readJson(req) : {}
+  const tabId = String((body.tabId as string | undefined) ?? url.searchParams.get('tabId') ?? '')
+  if (!tabId) return sendJson(res, 400, { error: 'tabId required' })
+  const wt = sim.getTabWorktree(tabId)
+  if (!wt) return sendJson(res, 404, { error: 'simulator tab not found' })
+  if (wt !== callerWorktree) {
+    return sendJson(res, 403, {
+      error: `cross-worktree access denied: this session is scoped to worktree ${callerWorktree}. Use list_simulator_tabs() to see accessible tabs.`
+    })
+  }
+
+  // Every route needs a live helper, and tap/swipe need the frame size to
+  // map screenshot pixels back to the screen.
+  const frame = await sim.captureFrame(tabId)
+  if (!frame) {
+    return sendJson(res, 500, {
+      error:
+        'no picture from the simulator: the tab may have no device chosen, the device may not be booted, or the helper failed (see the tab for details)'
+    })
+  }
+  const norm = (x: unknown, y: unknown): { x: number; y: number } | null => {
+    const nx = Number(x)
+    const ny = Number(y)
+    if (!Number.isFinite(nx) || !Number.isFinite(ny)) return null
+    return {
+      x: Math.min(1, Math.max(0, nx / frame.width)),
+      y: Math.min(1, Math.max(0, ny / frame.height))
+    }
+  }
+
+  if (req.method === 'GET' && path === '/simulator/screenshot') {
+    const data = frame.data.toString('base64')
+    let imagePath: string | undefined
+    try {
+      imagePath = writeResultImage(data, 'image/jpeg')
+    } catch (err) {
+      log('simulator', `screenshot spill-to-disk failed: ${String(err)}`)
+    }
+    return sendJson(res, 200, {
+      data,
+      mimeType: 'image/jpeg',
+      width: frame.width,
+      height: frame.height,
+      path: imagePath
+    })
+  }
+  if (req.method === 'POST' && path === '/simulator/tap') {
+    const p = norm(body.x, body.y)
+    if (!p) return sendJson(res, 400, { error: 'x and y must be numbers' })
+    sim.touch(tabId, 'down', p.x, p.y)
+    await sleep(60)
+    sim.touch(tabId, 'up', p.x, p.y)
+    return sendJson(res, 200, { ok: true })
+  }
+  if (req.method === 'POST' && path === '/simulator/swipe') {
+    const from = norm(body.fromX, body.fromY)
+    const to = norm(body.toX, body.toY)
+    if (!from || !to) return sendJson(res, 400, { error: 'fromX, fromY, toX, toY must be numbers' })
+    const duration = Math.min(5000, Math.max(50, Number(body.durationMs) || 300))
+    // One move per >=20ms: ness-sim spaces HID events at least that far
+    // apart, so a faster cadence would back up and stretch the gesture.
+    const steps = Math.max(2, Math.floor(duration / 20))
+    sim.touch(tabId, 'down', from.x, from.y)
+    for (let i = 1; i <= steps; i++) {
+      await sleep(duration / steps)
+      const t = i / steps
+      sim.touch(tabId, 'move', from.x + (to.x - from.x) * t, from.y + (to.y - from.y) * t)
+    }
+    sim.touch(tabId, 'up', to.x, to.y)
+    return sendJson(res, 200, { ok: true })
+  }
+  if (req.method === 'POST' && path === '/simulator/button') {
+    const button = body.button as SimulatorButton
+    if (!SIMULATOR_BUTTONS.includes(button)) {
+      return sendJson(res, 400, { error: `button must be one of ${SIMULATOR_BUTTONS.join(', ')}` })
+    }
+    sim.button(tabId, button)
+    return sendJson(res, 200, { ok: true })
+  }
+  return sendJson(res, 404, { error: 'not found' })
 }

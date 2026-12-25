@@ -116,6 +116,12 @@ export interface ServerTransport {
   /** Push a fire-and-forget signal to all connected clients. */
   sendSignal(name: string, ...args: unknown[]): void
 
+  /** Push a signal only to the given clients (ids as handlers see them in
+   *  `ctx.clientId`). For heavy streams only some clients asked for, e.g.
+   *  simulator frames; a broadcast would make every phone and remote
+   *  client pay for them. Unknown ids are ignored. */
+  sendSignalTo(clientIds: Iterable<string>, name: string, ...args: unknown[]): void
+
   /** Subscribe to connection-close events so app code can sweep state
    *  owned by the disconnecting client (e.g. clear controllers/spectators). */
   onClientDisconnect(callback: (clientId: string) => void): void

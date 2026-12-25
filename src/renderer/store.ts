@@ -1431,6 +1431,15 @@ export function useBrowser() {
   return useAppState((s) => s.browser)
 }
 
+/** Whether the active backend can run iOS Simulator tabs. */
+export function useSimulatorAvailable(): boolean {
+  return useAppState((s) => s.simulator.available)
+}
+
+export function useSimulatorTab(tabId: string) {
+  return useAppState((s) => s.simulator.byTab[tabId])
+}
+
 /** The boot-time config.json load error, or null on a healthy load.
  *  Drives InvalidConfigModal. */
 export function useConfigLoadError() {

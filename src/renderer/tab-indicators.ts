@@ -15,7 +15,7 @@ import { STATUS_LABELS } from './worktree-row-style'
  *  with no token inherits its row's text colour. */
 export type IndicatorColor = 'success' | 'warning' | 'danger' | 'accent' | 'info' | 'fg-bright'
 
-export type TabKindIconName = 'SquareTerminal' | 'Globe' | 'GitCompare' | 'FileText'
+export type TabKindIconName = 'SquareTerminal' | 'Globe' | 'GitCompare' | 'FileText' | 'Smartphone'
 
 export type TabKindIconSpec =
   /** AgentIcon for the tab's agentKind (chat and terminal agent tabs). */
@@ -33,6 +33,8 @@ export function tabKindIconSpec(type: TerminalTab['type']): TabKindIconSpec {
       return { kind: 'lucide', icon: 'SquareTerminal' }
     case 'browser':
       return { kind: 'lucide', icon: 'Globe' }
+    case 'simulator':
+      return { kind: 'lucide', icon: 'Smartphone' }
     case 'diff':
       return { kind: 'lucide', icon: 'GitCompare' }
     case 'file':

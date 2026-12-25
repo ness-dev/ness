@@ -9,6 +9,7 @@ import { initialRepoConfigs } from '../shared/state/repo-configs'
 import { initialCosts } from '../shared/state/costs'
 import { initialContextWindow } from '../shared/state/context-window'
 import { initialBrowser } from '../shared/state/browser'
+import { initialSimulator } from '../shared/state/simulator'
 import {
   initialJsonClaude,
   isJsonClaudePermissionMode
@@ -250,6 +251,7 @@ export function buildInitialAppState(
     // first turn boundary after a client opens the panel.
     contextWindow: initialContextWindow,
     browser: initialBrowser,
+    simulator: initialSimulator,
     jsonClaude: initialJsonClaude,
     snooze: config.snooze ? { byPath: { ...config.snooze } } : initialSnooze,
     ciNotify: config.ciNotify ? { byPath: { ...config.ciNotify } } : initialCiNotify,

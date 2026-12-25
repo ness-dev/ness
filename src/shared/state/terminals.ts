@@ -22,7 +22,7 @@ export type AgentKind = 'claude' | 'codex' | 'cursor'
 
 export interface TerminalTab {
   id: string
-  type: 'agent' | 'shell' | 'diff' | 'file' | 'browser' | 'json-claude' | 'review'
+  type: 'agent' | 'shell' | 'diff' | 'file' | 'browser' | 'json-claude' | 'review' | 'simulator'
   label: string
   /** User-defined override for `label`. When set (non-empty after trim),
    *  the tab renders this instead of the auto-derived label. Cleared
@@ -75,6 +75,9 @@ export interface TerminalTab {
   teleportSessionId?: string
   /** For browser tabs: the URL currently loaded (restored on reload). */
   url?: string
+  /** For simulator tabs: the CoreSimulator device UDID the tab shows.
+   *  Unset until the user picks a device. */
+  simulatorUdid?: string
   /** For shell tabs: the command the tab was created with (agents set this via
    * the shell MCP). A record of origin, not an instruction — it runs once, in
    * `createShell`'s eager spawn. Remounting the tab (app restart, or after the
@@ -383,6 +386,15 @@ export type TerminalsEvent =
          *  settings.claudeModel (or the CLI's own default when no
          *  setting is set). */
         model: string
+      }
+    }
+  | {
+      type: 'terminals/tabSimulatorDeviceChanged'
+      payload: {
+        worktreePath: string
+        tabId: string
+        /** Empty string returns the tab to its device picker. */
+        udid: string
       }
     }
   | {
@@ -848,6 +860,31 @@ export function terminalsReducer(
             ...leaf.tabs.slice(i + 1)
           ]
         }
+      })
+      if (!mutated) return state
+      return { ...state, panes: { ...state.panes, [worktreePath]: updated } }
+    }
+    case 'terminals/tabSimulatorDeviceChanged': {
+      const { worktreePath, tabId, udid } = event.payload
+      const tree = state.panes[worktreePath]
+      if (!tree) return state
+      let mutated = false
+      const updated = mapLeaves(tree, (leaf) => {
+        const i = leaf.tabs.findIndex((t) => t.id === tabId)
+        if (i === -1) return leaf
+        const tab = leaf.tabs[i]
+        if (tab.type !== 'simulator') return leaf
+        if ((tab.simulatorUdid ?? '') === udid) return leaf
+        let next: TerminalTab
+        if (udid) {
+          next = { ...tab, simulatorUdid: udid }
+        } else {
+          const { simulatorUdid: _dropped, ...rest } = tab
+          void _dropped
+          next = rest as TerminalTab
+        }
+        mutated = true
+        return { ...leaf, tabs: [...leaf.tabs.slice(0, i), next, ...leaf.tabs.slice(i + 1)] }
       })
       if (!mutated) return state
       return { ...state, panes: { ...state.panes, [worktreePath]: updated } }
