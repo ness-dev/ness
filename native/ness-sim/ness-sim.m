@@ -155,6 +155,7 @@ static id findMainDisplay(id device) {
 
 @interface DTUHIDChannel : NSObject
 - (instancetype)initWithDevice:(id)device feature:(NSString *)feature messageType:(NSString *)type;
+- (void)connect;
 - (BOOL)sendPayload:(xpc_object_t)payload;
 @end
 
@@ -164,6 +165,7 @@ static id findMainDisplay(id device) {
   NSString *_messageType;
   xpc_connection_t _conn;
   dispatch_queue_t _queue;
+  uint64_t _lastSendNs;
 }
 
 - (instancetype)initWithDevice:(id)device feature:(NSString *)feature messageType:(NSString *)type {
@@ -227,11 +229,29 @@ static id findMainDisplay(id device) {
   return msg;
 }
 
+// Connecting costs a lookup plus a barrier round-trip (~250ms). Doing it on
+// the first touch made every command behind that touch queue up and reach
+// dtuhidd in one burst, and dtuhidd forwards only one event per burst, so
+// the first drag degraded into a tap. Connect up front instead.
+- (void)connect {
+  dispatch_async(_queue, ^{ [self ensureConnected]; });
+}
+
 - (BOOL)sendPayload:(xpc_object_t)payload {
   __block BOOL ok = NO;
   dispatch_sync(_queue, ^{
     if (![self ensureConnected]) return;
+    // dtuhidd forwards at most one event per burst: events that land within
+    // the same instant collapse, so a synthesized click (down and up back to
+    // back) or a backlog of queued moves would lose all but one. Keep sends
+    // at least kMinEventGapNs apart.
+    static const uint64_t kMinEventGapNs = 20 * NSEC_PER_MSEC;
+    uint64_t now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+    if (self->_lastSendNs && now - self->_lastSendNs < kMinEventGapNs) {
+      usleep((useconds_t)((kMinEventGapNs - (now - self->_lastSendNs)) / NSEC_PER_USEC));
+    }
     xpc_connection_send_message(self->_conn, [self envelope:payload barrier:NO]);
+    self->_lastSendNs = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
     ok = YES;
   });
   return ok;
@@ -497,6 +517,8 @@ int main(int argc, const char **argv) {
     gButtons = [[DTUHIDChannel alloc] initWithDevice:device
                                              feature:@"com.apple.coredevice.feature.remote.hid.button"
                                          messageType:@"IndigoButtonEvent"];
+    [gDigitizer connect];
+    [gButtons connect];
     gStreamer = [[Streamer alloc] initWithDevice:device display:display];
     [gStreamer start];
 
