@@ -19,6 +19,7 @@ import { XTerminal } from './XTerminal'
 import { DiffView } from './DiffView'
 import { FileView } from './FileView'
 import { BrowserPanel } from './BrowserPanel'
+import { SimulatorPanel } from './SimulatorPanel'
 import { JsonModeChat } from './JsonModeChat'
 import { ReviewPane } from './ReviewPane'
 import { ErrorBoundary } from './ErrorBoundary'
@@ -38,6 +39,7 @@ interface WorkspaceViewProps {
   defaultAgent: AgentKind
   onAddAgentTab: (worktreePath: string, agentKind?: AgentKind, paneId?: string) => void
   onAddBrowserTab: (worktreePath: string, paneId?: string) => void
+  onAddSimulatorTab: (worktreePath: string, paneId?: string) => void
   onAddJsonClaudeTab?: (worktreePath: string, paneId?: string) => void
   /** Convert a Claude tab between Terminal and Chat in place. */
   onConvertTabType?: (worktreePath: string, tabId: string, newType: 'agent' | 'json-claude') => void
@@ -155,6 +157,7 @@ function SplitRenderer({
   defaultAgent,
   onAddAgentTab,
   onAddBrowserTab,
+  onAddSimulatorTab,
   onAddJsonClaudeTab,
   defaultClaudeTabType,
   onConvertTabType,
@@ -183,6 +186,7 @@ function SplitRenderer({
   defaultAgent: AgentKind
   onAddAgentTab: (kind: AgentKind | undefined, paneId: string) => void
   onAddBrowserTab: (paneId: string) => void
+  onAddSimulatorTab: (paneId: string) => void
   onAddJsonClaudeTab?: (paneId: string) => void
   defaultClaudeTabType?: 'xterm' | 'json'
   onConvertTabType?: (tabId: string, newType: 'agent' | 'json-claude') => void
@@ -213,6 +217,7 @@ function SplitRenderer({
           defaultAgent={defaultAgent}
           onAddAgentTab={(kind) => onAddAgentTab(kind, node.id)}
           onAddBrowserTab={() => onAddBrowserTab(node.id)}
+          onAddSimulatorTab={() => onAddSimulatorTab(node.id)}
           onAddJsonClaudeTab={
             onAddJsonClaudeTab ? () => onAddJsonClaudeTab(node.id) : undefined
           }
@@ -265,6 +270,7 @@ function SplitRenderer({
           defaultAgent={defaultAgent}
           onAddAgentTab={onAddAgentTab}
           onAddBrowserTab={onAddBrowserTab}
+          onAddSimulatorTab={onAddSimulatorTab}
           onAddJsonClaudeTab={onAddJsonClaudeTab}
           defaultClaudeTabType={defaultClaudeTabType}
           onConvertTabType={onConvertTabType}
@@ -305,6 +311,7 @@ function SplitRenderer({
           defaultAgent={defaultAgent}
           onAddAgentTab={onAddAgentTab}
           onAddBrowserTab={onAddBrowserTab}
+          onAddSimulatorTab={onAddSimulatorTab}
           onAddJsonClaudeTab={onAddJsonClaudeTab}
           defaultClaudeTabType={defaultClaudeTabType}
           onConvertTabType={onConvertTabType}
@@ -329,6 +336,7 @@ function WorkspaceViewInner({
   defaultAgent,
   onAddAgentTab,
   onAddBrowserTab,
+  onAddSimulatorTab,
   onAddJsonClaudeTab,
   onConvertTabType,
   defaultClaudeTabType,
@@ -520,6 +528,7 @@ function WorkspaceViewInner({
           defaultAgent={defaultAgent}
           onAddAgentTab={(kind, paneId) => onAddAgentTab(worktreePath, kind, paneId)}
           onAddBrowserTab={(paneId) => onAddBrowserTab(worktreePath, paneId)}
+          onAddSimulatorTab={(paneId) => onAddSimulatorTab(worktreePath, paneId)}
           onAddJsonClaudeTab={
             onAddJsonClaudeTab
               ? (paneId) => onAddJsonClaudeTab(worktreePath, paneId)
@@ -579,6 +588,13 @@ function WorkspaceViewInner({
                     tabId={tab.id}
                     visible={visible && isActiveInPane}
                     initialUrl={tab.url || 'about:blank'}
+                  />
+                ) : tab.type === 'simulator' ? (
+                  <SimulatorPanel
+                    tabId={tab.id}
+                    worktreePath={worktreePath}
+                    udid={tab.simulatorUdid}
+                    visible={visible && isActiveInPane}
                   />
                 ) : tab.type === 'json-claude' ? (
                   <JsonModeChat

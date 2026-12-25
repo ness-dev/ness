@@ -1,5 +1,5 @@
 import { useEffect, useRef, useCallback, useState, useMemo } from 'react'
-import { X, SquareTerminal, Sparkles, Loader2, Globe, Users, ChevronLeft, ChevronRight, ChevronDown } from 'lucide-react'
+import { X, SquareTerminal, Sparkles, Loader2, Globe, Smartphone, Users, ChevronLeft, ChevronRight, ChevronDown } from 'lucide-react'
 import {
   SortableContext,
   horizontalListSortingStrategy,
@@ -19,7 +19,8 @@ import {
   useTerminalSession,
   useTerminalStatus,
   useShellActivity,
-  useAliasForPath
+  useAliasForPath,
+  useSimulatorAvailable
 } from '../store'
 import { useBackend } from '../backend'
 import { useReviewProgress } from '../review-progress'
@@ -81,6 +82,7 @@ interface TerminalPanelProps {
   onAddTab: () => void
   onAddAgentTab: (agentKind?: AgentKind) => void
   onAddBrowserTab: () => void
+  onAddSimulatorTab: () => void
   /** Shift-clicking the Sparkles button opens the non-default Claude
    *  interface (Terminal if Chat is the default, Chat if Terminal is). */
   onAddJsonClaudeTab?: () => void
@@ -140,7 +142,7 @@ interface SortableTabProps {
 // browser tabs carry a user-meaningful name. The remaining content tabs
 // (diff/file/review) are driven by what they're showing, so renaming them
 // is disallowed.
-const RENAMEABLE_TAB_TYPES = new Set<TerminalTab['type']>(['agent', 'shell', 'json-claude', 'browser'])
+const RENAMEABLE_TAB_TYPES = new Set<TerminalTab['type']>(['agent', 'shell', 'json-claude', 'browser', 'simulator'])
 
 const PROGRESS_COLOR: Record<1 | 2 | 3 | 4, string> = {
   1: 'bg-success',
@@ -545,6 +547,7 @@ export function TerminalPanel({
   onAddTab,
   onAddAgentTab,
   onAddBrowserTab,
+  onAddSimulatorTab,
   onAddJsonClaudeTab,
   defaultClaudeTabType,
   onConvertTabType,
@@ -558,6 +561,7 @@ export function TerminalPanel({
 }: TerminalPanelProps): JSX.Element {
   const backend = useBackend()
   const alias = useAliasForPath(worktreePath)
+  const simulatorAvailable = useSimulatorAvailable()
   const { setNodeRef: setPaneDropRef } = useDroppable({ id: pane.id })
   const slotHostRef = useRef<HTMLDivElement | null>(null)
 
@@ -659,6 +663,16 @@ export function TerminalPanel({
               <Globe className="icon-xs" />
             </button>
           </Tooltip>
+          {simulatorAvailable && (
+            <Tooltip label="New iOS Simulator tab">
+              <button
+                onClick={onAddSimulatorTab}
+                className="no-drag shrink-0 px-2 h-full text-faint hover:text-fg text-sm transition-colors cursor-pointer"
+              >
+                <Smartphone className="icon-xs" />
+              </button>
+            </Tooltip>
+          )}
         </div>
         <div className="shrink-0 w-px h-4 bg-border-strong mx-1" />
         {canScrollLeft && (

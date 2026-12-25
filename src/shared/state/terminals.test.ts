@@ -1070,6 +1070,45 @@ describe('terminalsReducer', () => {
     })
   })
 
+  it('tabSimulatorDeviceChanged sets, clears, and ignores non-simulator tabs', () => {
+    const tree: PaneNode = {
+      type: 'leaf',
+      id: 'p1',
+      tabs: [
+        { id: 'sim-1', type: 'simulator', label: 'Simulator' },
+        { id: 't-shell', type: 'shell', label: 'Shell' }
+      ],
+      activeTabId: 'sim-1'
+    }
+    const start: TerminalsState = { ...initialTerminals, panes: { '/wt/a': tree } }
+    const set = apply(start, {
+      type: 'terminals/tabSimulatorDeviceChanged',
+      payload: { worktreePath: '/wt/a', tabId: 'sim-1', udid: 'UDID-1' }
+    })
+    const [simTab, shellTab] = getLeaves(set.panes['/wt/a'])[0].tabs
+    expect(simTab.simulatorUdid).toBe('UDID-1')
+    // Untouched tabs keep their reference.
+    expect(shellTab).toBe(tree.tabs[1])
+
+    const same = apply(set, {
+      type: 'terminals/tabSimulatorDeviceChanged',
+      payload: { worktreePath: '/wt/a', tabId: 'sim-1', udid: 'UDID-1' }
+    })
+    expect(same).toBe(set)
+
+    const cleared = apply(set, {
+      type: 'terminals/tabSimulatorDeviceChanged',
+      payload: { worktreePath: '/wt/a', tabId: 'sim-1', udid: '' }
+    })
+    expect('simulatorUdid' in getLeaves(cleared.panes['/wt/a'])[0].tabs[0]).toBe(false)
+
+    const notSim = apply(start, {
+      type: 'terminals/tabSimulatorDeviceChanged',
+      payload: { worktreePath: '/wt/a', tabId: 't-shell', udid: 'UDID-1' }
+    })
+    expect(notSim).toBe(start)
+  })
+
   it('tabModelChanged sets tab.model on a json-claude tab', () => {
     const tree: PaneNode = {
       type: 'leaf',

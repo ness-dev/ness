@@ -28,6 +28,8 @@ export type {
 }
 
 import type { ChatTabInfo } from '../shared/agent-tabs'
+import type { SimulatorButton, SimulatorDevice, SimulatorTouchPhase } from '../shared/simulator'
+export type { SimulatorButton, SimulatorDevice, SimulatorTouchPhase }
 import type { NotchInset } from '../shared/notch'
 import type { LochAskResult, LochBlameResult, LochRecordingResult } from '../shared/loch'
 export type { ChatTabInfo }
@@ -680,6 +682,20 @@ export interface ElectronAPI {
   acceptHooks(): Promise<boolean>
   declineHooks(): Promise<boolean>
   uninstallHooks(): Promise<boolean>
+
+  /** iOS simulators available on the active backend (empty when it isn't a Mac with Xcode). */
+  simulatorListDevices(): Promise<SimulatorDevice[]>
+  simulatorBootDevice(udid: string): Promise<{ ok: boolean; error?: string }>
+  simulatorSetTabDevice(wtPath: string, tabId: string, udid: string): Promise<boolean>
+  /** Start receiving `onSimulatorFrame` for a tab; the backend streams only while subscribed. */
+  simulatorSubscribe(tabId: string): void
+  simulatorUnsubscribe(tabId: string): void
+  /** Normalized (0..1) screen coordinates. */
+  simulatorTouch(tabId: string, phase: SimulatorTouchPhase, x: number, y: number): void
+  simulatorButton(tabId: string, button: SimulatorButton): void
+  onSimulatorFrame(
+    callback: (tabId: string, jpegBase64: string, width: number, height: number) => void
+  ): () => void
 
   browserNavigate(tabId: string, url: string): Promise<boolean>
   browserBack(tabId: string): Promise<boolean>

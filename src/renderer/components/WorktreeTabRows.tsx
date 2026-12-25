@@ -1,5 +1,5 @@
 import { memo, useMemo } from 'react'
-import { FileText, GitCompare, Globe, Loader2, SquareTerminal } from 'lucide-react'
+import { FileText, GitCompare, Globe, Loader2, Smartphone, SquareTerminal } from 'lucide-react'
 import type { TerminalTab } from '../../shared/state/terminals'
 import { worktreeTabEntries } from '../worktree-tab-entries'
 import { useAppStateFor, useShellActivity, useTerminalStatus } from '../store'
@@ -86,7 +86,13 @@ function TabRow({
 
 // Shared with the mobile picker (tab-indicators.ts). Class strings stay
 // literal so Tailwind's scanner sees them.
-const KIND_ICONS: Record<TabKindIconName, typeof FileText> = { SquareTerminal, Globe, GitCompare, FileText }
+const KIND_ICONS: Record<TabKindIconName, typeof FileText> = {
+  SquareTerminal,
+  Globe,
+  GitCompare,
+  FileText,
+  Smartphone
+}
 const SPINNER_COLOR = { success: 'text-success', 'fg-bright': 'text-fg-bright' } as const
 const DOT_COLOR = { warning: 'bg-warning', danger: 'bg-danger' } as const
 

@@ -16,3 +16,6 @@ release/
 .headless-beta/
 .headless-data/
 .loch/
+
+# Built by scripts/build-ness-sim.mjs
+resources/bin/

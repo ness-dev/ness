@@ -3,14 +3,20 @@
 // the row's text colour as the desktop's currentColor icons are. Used by
 // the picker's nested tab rows and the tab strip. A review tab's icon is
 // its review's live status (review/ReviewStatusIcon).
-import { FileText, GitCompare, Globe, SquareTerminal } from 'lucide-react-native'
+import { FileText, GitCompare, Globe, Smartphone, SquareTerminal } from 'lucide-react-native'
 import type { TerminalTab } from '../../../src/shared/state/terminals'
 import { tabKindIconSpec, type TabKindIconName } from '../../../src/renderer/tab-indicators'
 import type { NessClient } from '../ness'
 import { ReviewStatusIcon } from '../review/ReviewStatusIcon'
 import { AgentIcon } from './AgentIcon'
 
-const KIND_ICONS: Record<TabKindIconName, typeof FileText> = { SquareTerminal, Globe, GitCompare, FileText }
+const KIND_ICONS: Record<TabKindIconName, typeof FileText> = {
+  SquareTerminal,
+  Globe,
+  GitCompare,
+  FileText,
+  Smartphone
+}
 
 export function TabKindIcon({
   tab,

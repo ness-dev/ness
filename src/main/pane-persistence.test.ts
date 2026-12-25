@@ -27,6 +27,7 @@ const TAB_FIELDS: Record<keyof TerminalTab, 'persisted' | string> = {
   providerSessionId: 'persisted',
   reviewOf: 'persisted',
   url: 'persisted',
+  simulatorUdid: 'persisted',
   command: 'persisted',
   cwd: 'persisted',
   mode: 'restored tabs are asleep until focused',

@@ -50,7 +50,13 @@ import { getOrCreateWsToken, rotateWsToken } from './ws-token'
 import { networkInterfaces } from 'os'
 import type { Server as HttpServer } from 'http'
 import type { ServerTransport, ConnectionContext } from '../shared/transport/transport'
-import { detectRuntime } from './paths'
+import { detectRuntime, resolveBundledBinary } from './paths'
+import { SimulatorManager } from './simulator-manager'
+import {
+  SIMULATOR_BUTTONS,
+  type SimulatorButton,
+  type SimulatorTouchPhase
+} from '../shared/simulator'
 import { fixPathFromLoginShell } from './path-fix'
 import { ChatStartGate } from './chat-start-gate'
 import { createSingleFlight } from '../shared/single-flight'
@@ -1101,6 +1107,40 @@ store.subscribe((event) => {
     }
   }
 })
+
+// Simulator tabs: one `ness-sim` helper per watched tab. Same reconcile
+// shape as browser views, driven off the pane tree.
+const simulatorManager = new SimulatorManager({
+  helperPath: resolveBundledBinary('ness-sim'),
+  dispatch: (event) => store.dispatch(event),
+  sendSignal: (name, ...args) => transport.sendSignal(name, ...args),
+  log: (message) => log('simulator', message)
+})
+
+function reconcileSimulatorTabs(): void {
+  const tabs = new Map<string, string | undefined>()
+  for (const tree of Object.values(store.getSnapshot().state.terminals.panes)) {
+    for (const leaf of getLeaves(tree)) {
+      for (const tab of leaf.tabs) {
+        if (tab.type === 'simulator') tabs.set(tab.id, tab.simulatorUdid)
+      }
+    }
+  }
+  simulatorManager.reconcile(tabs)
+}
+
+store.subscribe((event) => {
+  if (
+    event.type === 'terminals/panesForWorktreeChanged' ||
+    event.type === 'terminals/panesForWorktreeCleared' ||
+    event.type === 'terminals/panesReplaced' ||
+    event.type === 'terminals/tabSimulatorDeviceChanged'
+  ) {
+    reconcileSimulatorTabs()
+  }
+})
+transport.onClientDisconnect((clientId) => simulatorManager.unsubscribeClient(clientId))
+void simulatorManager.probeAvailability().then(() => reconcileSimulatorTabs())
 
 // Persist pane trees back to config in the nested-by-repo shape. Walks
 // the tree, strips transient tab fields, and drops leaves with no
@@ -4413,6 +4453,44 @@ function registerIpcHandlers(): void {
   // handler bodies don't branch on runtime. The browser:setBounds
   // signal is registered only in desktop-shell.ts since it needs the
   // BrowserWindow to attach into.
+  transport.onRequest('simulator:listDevices', () => simulatorManager.listDevices())
+  transport.onRequest('simulator:bootDevice', async (_ctx, udid: string) => {
+    if (typeof udid !== 'string' || !udid) return { ok: false, error: 'missing udid' }
+    try {
+      await simulatorManager.bootDevice(udid)
+      return { ok: true }
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) }
+    }
+  })
+  transport.onRequest(
+    'simulator:setTabDevice',
+    (_ctx, wtPath: string, tabId: string, udid: string) =>
+      panesFSM.setTabSimulatorDevice(wtPath, tabId, typeof udid === 'string' ? udid : '')
+  )
+  // Viewers subscribe while the tab is on screen; the helper only runs
+  // (and frames only flow) while someone is subscribed.
+  transport.onSignal('simulator:subscribe', (ctx, tabId: string) => {
+    simulatorManager.subscribe(ctx.clientId, tabId)
+  })
+  transport.onSignal('simulator:unsubscribe', (ctx, tabId: string) => {
+    simulatorManager.unsubscribe(ctx.clientId, tabId)
+  })
+  // Input is fire-and-forget: a drag sends a move per pointer event, and
+  // waiting on a reply per move would add a round-trip of latency each.
+  transport.onSignal(
+    'simulator:touch',
+    (_ctx, tabId: string, phase: SimulatorTouchPhase, x: number, y: number) => {
+      if (phase !== 'down' && phase !== 'move' && phase !== 'up') return
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return
+      simulatorManager.touch(tabId, phase, x, y)
+    }
+  )
+  transport.onSignal('simulator:button', (_ctx, tabId: string, button: SimulatorButton) => {
+    if (!SIMULATOR_BUTTONS.includes(button)) return
+    simulatorManager.button(tabId, button)
+  })
+
   transport.onRequest('browser:navigate', (_ctx, tabId: string, url: string) => {
     browserManager.navigate(tabId, url)
     return true

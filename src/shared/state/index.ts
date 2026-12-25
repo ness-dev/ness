@@ -78,6 +78,12 @@ import {
   type BrowserState
 } from './browser'
 import {
+  initialSimulator,
+  simulatorReducer,
+  type SimulatorEvent,
+  type SimulatorState
+} from './simulator'
+import {
   initialJsonClaude,
   jsonClaudeReducer,
   stripJsonClaudeEntries,
@@ -239,6 +245,12 @@ export {
 
 export type { BrowserState, BrowserEvent, BrowserTabState } from './browser'
 export type {
+  SimulatorState,
+  SimulatorEvent,
+  SimulatorTabState,
+  SimulatorStreamStatus
+} from './simulator'
+export type {
   JsonClaudeState,
   JsonClaudeEvent,
   JsonClaudeSession,
@@ -308,6 +320,7 @@ export interface AppState {
   costs: CostsState
   contextWindow: ContextWindowState
   browser: BrowserState
+  simulator: SimulatorState
   jsonClaude: JsonClaudeState
   snooze: SnoozeState
   ciNotify: CiNotifyState
@@ -339,6 +352,7 @@ export type StateEvent =
   | CostsEvent
   | ContextWindowEvent
   | BrowserEvent
+  | SimulatorEvent
   | JsonClaudeEvent
   | SnoozeEvent
   | CiNotifyEvent
@@ -368,6 +382,7 @@ export const initialState: AppState = {
   costs: initialCosts,
   contextWindow: initialContextWindow,
   browser: initialBrowser,
+  simulator: initialSimulator,
   jsonClaude: initialJsonClaude,
   snooze: initialSnooze,
   ciNotify: initialCiNotify,
@@ -441,6 +456,9 @@ export function rootReducer(state: AppState, event: StateEvent): AppState {
   }
   if (event.type.startsWith('browser/')) {
     return { ...state, browser: browserReducer(state.browser, event as BrowserEvent) }
+  }
+  if (event.type.startsWith('simulator/')) {
+    return { ...state, simulator: simulatorReducer(state.simulator, event as SimulatorEvent) }
   }
   if (event.type.startsWith('jsonClaude/')) {
     return {
@@ -577,6 +595,7 @@ export function mergeWireSnapshot(state: WireSnapshotState): AppState {
     costs: { ...initialState.costs, ...state.costs },
     contextWindow: { ...initialState.contextWindow, ...state.contextWindow },
     browser: { ...initialState.browser, ...state.browser },
+    simulator: { ...initialState.simulator, ...state.simulator },
     jsonClaude: { ...initialState.jsonClaude, ...state.jsonClaude },
     snooze: { ...initialState.snooze, ...state.snooze },
     ciNotify: { ...initialState.ciNotify, ...state.ciNotify },

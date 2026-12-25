@@ -39,6 +39,7 @@ import type {
   StateEventListener
 } from '../shared/transport/transport'
 import type { ElectronAPI, AgentKind, ReviewCommentStatus, ReviewVerdict, NotchInset } from './types'
+import type { SimulatorButton, SimulatorDevice, SimulatorTouchPhase } from '../shared/simulator'
 import type { RendererPerfSample } from '../shared/perf-types'
 import type { ForkSource } from '../shared/state/worktrees'
 import type { BrowserViewport } from '../shared/browser-viewport'
@@ -675,6 +676,21 @@ export function buildBackend(
     acceptHooks: () => req('hooks:accept'),
     declineHooks: () => req('hooks:decline'),
     uninstallHooks: () => req('hooks:uninstall'),
+
+    simulatorListDevices: () => req('simulator:listDevices') as Promise<SimulatorDevice[]>,
+    simulatorBootDevice: (udid: string) =>
+      req('simulator:bootDevice', udid) as Promise<{ ok: boolean; error?: string }>,
+    simulatorSetTabDevice: (wtPath: string, tabId: string, udid: string) =>
+      req('simulator:setTabDevice', wtPath, tabId, udid) as Promise<boolean>,
+    simulatorSubscribe: (tabId: string) => sig('simulator:subscribe', tabId),
+    simulatorUnsubscribe: (tabId: string) => sig('simulator:unsubscribe', tabId),
+    simulatorTouch: (tabId: string, phase: SimulatorTouchPhase, x: number, y: number) =>
+      sig('simulator:touch', tabId, phase, x, y),
+    simulatorButton: (tabId: string, button: SimulatorButton) => sig('simulator:button', tabId, button),
+    onSimulatorFrame: (callback: (tabId: string, jpegBase64: string, width: number, height: number) => void) =>
+      onActiveSignal('simulator:frame', (tabId, data, width, height) => {
+        callback(tabId as string, data as string, width as number, height as number)
+      }),
 
     browserNavigate: (tabId: string, url: string) => req('browser:navigate', tabId, url),
     browserBack: (tabId: string) => req('browser:back', tabId),

@@ -8,7 +8,8 @@ const PERSISTED_TAB_TYPES = new Set<TerminalTab['type']>([
   'json-claude',
   'review',
   'file',
-  'diff'
+  'diff',
+  'simulator'
 ])
 
 /** The tab fields that survive a restart. Saving and restoring both copy
@@ -34,7 +35,8 @@ export function persistedTabFields(t: PersistedTab | TerminalTab): PersistedTab 
     ...(t.branchDiff ? { branchDiff: t.branchDiff } : {}),
     ...(t.commitHash ? { commitHash: t.commitHash } : {}),
     ...(t.reviewFromCommit ? { reviewFromCommit: t.reviewFromCommit } : {}),
-    ...(t.reviewToCommit ? { reviewToCommit: t.reviewToCommit } : {})
+    ...(t.reviewToCommit ? { reviewToCommit: t.reviewToCommit } : {}),
+    ...(t.simulatorUdid ? { simulatorUdid: t.simulatorUdid } : {})
   }
 }
 
