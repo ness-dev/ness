@@ -1113,7 +1113,7 @@ store.subscribe((event) => {
 const simulatorManager = new SimulatorManager({
   helperPath: resolveBundledBinary('ness-sim'),
   dispatch: (event) => store.dispatch(event),
-  sendSignal: (name, ...args) => transport.sendSignal(name, ...args),
+  sendSignalTo: (clientIds, name, ...args) => transport.sendSignalTo(clientIds, name, ...args),
   log: (message) => log('simulator', message)
 })
 

@@ -115,8 +115,22 @@ interface Session {
 export interface SimulatorManagerOptions {
   helperPath: string
   dispatch: (event: StateEvent) => void
-  sendSignal: (name: string, ...args: unknown[]) => void
+  /** Targeted send: frames go only to the clients watching the tab. */
+  sendSignalTo: (clientIds: Iterable<string>, name: string, ...args: unknown[]) => void
   log: (message: string) => void
+  /** Test seams. Default to the real helper process, `xcrun simctl`, and
+   *  the darwin + helper + simctl availability check. */
+  spawnHelper?: (helperPath: string, args: string[]) => ChildProcessWithoutNullStreams
+  runSimctl?: (args: string[], timeoutMs: number) => Promise<string>
+  checkAvailable?: () => Promise<boolean>
+}
+
+async function defaultRunSimctl(args: string[], timeoutMs: number): Promise<string> {
+  const { stdout } = await execFileAsync('xcrun', ['simctl', ...args], {
+    timeout: timeoutMs,
+    maxBuffer: 16 * 1024 * 1024
+  })
+  return stdout
 }
 
 export class SimulatorManager {
@@ -134,18 +148,26 @@ export class SimulatorManager {
 
   /** macOS with Xcode's simctl and the bundled helper. */
   async probeAvailability(): Promise<boolean> {
-    let ok = false
-    if (process.platform === 'darwin' && existsSync(this.opts.helperPath)) {
-      try {
-        await execFileAsync('xcrun', ['simctl', 'help'], { timeout: 15_000 })
-        ok = true
-      } catch {
-        ok = false
-      }
-    }
+    const ok = this.opts.checkAvailable
+      ? await this.opts.checkAvailable()
+      : await this.defaultCheckAvailable()
     this.available = ok
     this.opts.dispatch({ type: 'simulator/availabilityChanged', payload: ok })
     return ok
+  }
+
+  private async defaultCheckAvailable(): Promise<boolean> {
+    if (process.platform !== 'darwin' || !existsSync(this.opts.helperPath)) return false
+    try {
+      await this.simctl(['help'], 15_000)
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  private simctl(args: string[], timeoutMs: number): Promise<string> {
+    return (this.opts.runSimctl ?? defaultRunSimctl)(args, timeoutMs)
   }
 
   isAvailable(): boolean {
@@ -154,24 +176,20 @@ export class SimulatorManager {
 
   async listDevices(): Promise<SimulatorDevice[]> {
     if (!this.available) return []
-    const { stdout } = await execFileAsync('xcrun', ['simctl', 'list', 'devices', 'available', '-j'], {
-      timeout: 30_000,
-      maxBuffer: 16 * 1024 * 1024
-    })
-    return parseSimctlDevices(stdout)
+    return parseSimctlDevices(await this.simctl(['list', 'devices', 'available', '-j'], 30_000))
   }
 
   /** Boot (if needed) and wait until the device reports booted. */
   async bootDevice(udid: string): Promise<void> {
     if (!this.available) throw new Error('iOS Simulator is not available on this machine')
     try {
-      await execFileAsync('xcrun', ['simctl', 'boot', udid], { timeout: 120_000 })
+      await this.simctl(['boot', udid], 120_000)
     } catch (err) {
       // 149 = "Unable to boot device in current state: Booted".
       const msg = err instanceof Error ? err.message : String(err)
       if (!/current state: Booted/i.test(msg)) throw err
     }
-    await execFileAsync('xcrun', ['simctl', 'bootstatus', udid, '-b'], { timeout: 600_000 })
+    await this.simctl(['bootstatus', udid, '-b'], 600_000)
     // Tabs on this device were waiting on "not booted"; retry them.
     for (const s of this.sessions.values()) {
       if (s.udid === udid && !s.proc && s.subscribers.size > 0) this.start(s)
@@ -235,7 +253,7 @@ export class SimulatorManager {
     else if (session.lastFrame) {
       // A late joiner gets the current picture immediately rather than
       // waiting for the screen to change.
-      this.emitFrame(tabId, session.lastFrame)
+      this.emitFrame(tabId, session.lastFrame, [clientId])
     }
   }
 
@@ -332,7 +350,10 @@ export class SimulatorManager {
       return
     }
     this.setSessionState(session, { status: 'starting' })
-    const proc = spawn(this.opts.helperPath, ['--udid', session.udid], { stdio: ['pipe', 'pipe', 'pipe'] })
+    const args = ['--udid', session.udid]
+    const proc = this.opts.spawnHelper
+      ? this.opts.spawnHelper(this.opts.helperPath, args)
+      : spawn(this.opts.helperPath, args, { stdio: ['pipe', 'pipe', 'pipe'] })
     session.proc = proc
     const parser = new HelperRecordParser()
     let lastError: string | undefined
@@ -347,7 +368,7 @@ export class SimulatorManager {
           const waiters = session.frameWaiters
           session.frameWaiters = []
           for (const w of waiters) w(record.frame)
-          if (session.subscribers.size > 0) this.emitFrame(session.tabId, record.frame)
+          if (session.subscribers.size > 0) this.emitFrame(session.tabId, record.frame, session.subscribers)
         } else {
           const e = record.event
           if (e.event === 'ready') {
@@ -393,8 +414,8 @@ export class SimulatorManager {
     return true
   }
 
-  private emitFrame(tabId: string, frame: SimulatorFrame): void {
-    this.opts.sendSignal('simulator:frame', tabId, frame.data.toString('base64'), frame.width, frame.height)
+  private emitFrame(tabId: string, frame: SimulatorFrame, to: Iterable<string>): void {
+    this.opts.sendSignalTo(to, 'simulator:frame', tabId, frame.data.toString('base64'), frame.width, frame.height)
   }
 
   private scheduleIdleStop(session: Session): void {

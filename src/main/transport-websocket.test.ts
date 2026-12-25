@@ -125,6 +125,37 @@ describe('WebSocketServerTransport', () => {
     }
   })
 
+  it('sendSignalTo reaches only the targeted clients', async () => {
+    const store = new Store()
+    const port = randomPort()
+    const server = new WebSocketServerTransport(store, { port, token: 'secret' })
+    server.start()
+    await new Promise((r) => setTimeout(r, 25))
+    const a = new WSClient(`ws://127.0.0.1:${port}?token=secret`)
+    const b = new WSClient(`ws://127.0.0.1:${port}?token=secret`)
+    await Promise.all([waitOpen(a), waitOpen(b)])
+    try {
+      a.send(JSON.stringify({ t: 'req', id: 'id', name: 'transport:getClientId', args: [] }))
+      const res = (await nextFrame(a, (f) => f.t === 'res' && f.id === 'id')) as unknown as { value: string }
+      const received: string[] = []
+      b.on('message', (raw) => {
+        const f = JSON.parse(raw.toString()) as { t: string; name?: string }
+        if (f.t === 'sig') received.push(f.name ?? '')
+      })
+      const sigPromise = nextFrame(a, (f) => f.t === 'sig')
+      server.sendSignalTo([res.value], 'simulator:frame', 'tab', 'data')
+      const sig = (await sigPromise) as unknown as { name: string; args: unknown[] }
+      expect(sig.name).toBe('simulator:frame')
+      expect(sig.args).toEqual(['tab', 'data'])
+      await new Promise((r) => setTimeout(r, 25))
+      expect(received).toEqual([])
+    } finally {
+      a.close()
+      b.close()
+      server.stop()
+    }
+  })
+
   // Regression guard for the tmux-style take-control flow. Two clients
   // share a terminal; the second clicks "take control". Both clients'
   // state mirrors must see the new controllerClientId so their UIs can

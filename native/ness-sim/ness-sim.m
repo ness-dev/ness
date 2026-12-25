@@ -300,6 +300,7 @@ static xpc_object_t buttonPayload(uint16_t page, uint16_t usage, uint8_t state) 
   dispatch_source_t _timer;
   dispatch_queue_t _queue;
   CGColorSpaceRef _srgb;
+  uint64_t _lastStateCheckNs;
 }
 
 - (instancetype)initWithDevice:(id)device display:(id)display {
@@ -360,6 +361,17 @@ static xpc_object_t buttonPayload(uint16_t page, uint16_t usage, uint8_t state) 
 }
 
 - (void)tick {
+  // A shut-down or erased device stops changing its surface, which would
+  // otherwise look exactly like an idle screen. Check about once a second
+  // and exit, so the parent reports it instead of streaming a frozen frame.
+  uint64_t now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+  if (now - _lastStateCheckNs > NSEC_PER_SEC) {
+    _lastStateCheckNs = now;
+    if (MSG0(unsigned long, _device, "state") != 3) {
+      emitError(@"not_booted", @"The simulator is not booted");
+      exit(1);
+    }
+  }
   if (!_surface) {
     [self refreshSurface];
     if (!_surface) return;

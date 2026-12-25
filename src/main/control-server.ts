@@ -1665,7 +1665,9 @@ async function handleSimulatorRoute(
     const to = norm(body.toX, body.toY)
     if (!from || !to) return sendJson(res, 400, { error: 'fromX, fromY, toX, toY must be numbers' })
     const duration = Math.min(5000, Math.max(50, Number(body.durationMs) || 300))
-    const steps = Math.max(2, Math.round(duration / 16))
+    // One move per >=20ms: ness-sim spaces HID events at least that far
+    // apart, so a faster cadence would back up and stretch the gesture.
+    const steps = Math.max(2, Math.floor(duration / 20))
     sim.touch(tabId, 'down', from.x, from.y)
     for (let i = 1; i <= steps; i++) {
       await sleep(duration / steps)

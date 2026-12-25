@@ -48,6 +48,13 @@ export class CompoundServerTransport implements ServerTransport {
     for (const t of this.inner) t.sendSignal(name, ...args)
   }
 
+  sendSignalTo(clientIds: Iterable<string>, name: string, ...args: unknown[]): void {
+    // Client ids are unique across transports, so each inner transport
+    // simply skips the ids it doesn't own.
+    const ids = [...clientIds]
+    for (const t of this.inner) t.sendSignalTo(ids, name, ...args)
+  }
+
   onClientDisconnect(callback: (clientId: string) => void): void {
     for (const t of this.inner) t.onClientDisconnect(callback)
   }

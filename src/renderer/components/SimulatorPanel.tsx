@@ -292,11 +292,20 @@ function SimulatorView({
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
           onPointerCancel={onPointerUp}
-          className="h-auto max-h-full w-auto max-w-full touch-none select-none rounded-3xl shadow-lg"
+          className={`h-auto max-h-full w-auto max-w-full touch-none select-none rounded-3xl shadow-lg ${
+            error ? 'pointer-events-none opacity-30' : ''
+          }`}
           style={{ display: hasFrame ? 'block' : 'none' }}
         />
-        {!hasFrame && (
-          <div className="max-w-md space-y-3 text-center text-sm text-faint">
+        {/* Shown before the first frame and again whenever the stream fails:
+            a helper that dies mid-session must not leave a silently frozen
+            screen behind, so the last frame dims under the error. */}
+        {(!hasFrame || error) && (
+          <div
+            className={`max-w-md space-y-3 text-center text-sm text-faint ${
+              hasFrame ? 'absolute rounded-lg border border-border bg-panel px-4 py-3 shadow-lg' : ''
+            }`}
+          >
             {error ? (
               <>
                 <div className="whitespace-pre-wrap break-words text-red-500">{error}</div>

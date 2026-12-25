@@ -16,6 +16,7 @@ function recordingTransport(): {
     onRequest: (name, handler) => void handlers.set(name, handler),
     onSignal: (name, handler) => void signals.set(name, handler),
     sendSignal: () => undefined,
+    sendSignalTo: () => undefined,
     onClientDisconnect: () => undefined
   }
   return { transport, handlers, signals }

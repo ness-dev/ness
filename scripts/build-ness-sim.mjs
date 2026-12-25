@@ -59,8 +59,10 @@ try {
   )
   console.log(`[ness-sim] built ${out}`)
 } catch (err) {
-  // A missing toolchain shouldn't break the app build: Simulator tabs
-  // report "helper not built" instead.
-  console.warn(`[ness-sim] build failed, Simulator tabs will be unavailable: ${err.message}`)
-  process.exit(0)
+  // Locally a missing toolchain shouldn't block `npm run dev`; Simulator
+  // tabs just stay unavailable. On CI (or with --strict) it must fail, or a
+  // release would quietly ship a DMG without the helper.
+  const strict = !!process.env.CI || process.argv.includes('--strict')
+  console.warn(`[ness-sim] build failed${strict ? '' : ', Simulator tabs will be unavailable'}: ${err.message}`)
+  process.exit(strict ? 1 : 0)
 }

@@ -59,6 +59,12 @@ function chatTab(id: string, label: string): ChatTabInfo {
   return { id, label, agentKind: 'claude', lastActiveAt: 0, asleep: false }
 }
 const AUTHOR_TAB = 'author-tab'
+const SIM_TAB = 'sim-tab'
+const OTHER_SIM_TAB = 'sim-tab-elsewhere'
+let simulatorAvailable = true
+let simFrame: { data: Buffer; width: number; height: number } | null = null
+const simTouches: Array<[string, number, number]> = []
+const simButtons: string[] = []
 const tabsByWorktree: Record<string, ChatTabInfo[]> = {}
 
 function reviewComment(over: Partial<ReviewComment> = {}): ReviewComment {
@@ -245,6 +251,22 @@ const deps: ControlServerDeps = {
     scrollTab: async () => {},
     showCursor: async () => {},
     setTabViewport: async () => {}
+  },
+  simulator: {
+    isAvailable: () => simulatorAvailable,
+    listTabsForWorktree: (wt) =>
+      wt === CALLER_WORKTREE ? [{ id: SIM_TAB, udid: 'UDID-1', deviceName: 'iPhone', status: 'streaming' }] : [],
+    getTabWorktree: (tabId) =>
+      tabId === SIM_TAB ? CALLER_WORKTREE : tabId === OTHER_SIM_TAB ? '/somewhere/else' : null,
+    captureFrame: async () => simFrame,
+    touch: (_tabId, phase, x, y) => {
+      simTouches.push([phase, x, y])
+      return true
+    },
+    button: (_tabId, button) => {
+      simButtons.push(button)
+      return true
+    }
   },
   shell: {
     listShellsForWorktree: () => [],
@@ -1385,5 +1407,73 @@ describe('control-server POST /projects and POST /repos', () => {
   it('requires an absolute path', async () => {
     expect((await call('POST', '/repos', {})).json.error).toMatch(/path is required/)
     expect((await call('POST', '/repos', { path: 'rel' })).json.error).toMatch(/absolute/)
+  })
+})
+
+describe('control-server /simulator endpoints', () => {
+  beforeEach(() => {
+    simulatorAvailable = true
+    simFrame = { data: Buffer.from([0xff, 0xd8, 0xff]), width: 460, height: 1000 }
+    simTouches.length = 0
+    simButtons.length = 0
+  })
+
+  it('reports availability in /scope and 404s every route when unavailable', async () => {
+    expect((await get('/scope')).json.simulator).toEqual({ available: true })
+    simulatorAvailable = false
+    expect((await get('/scope')).json.simulator).toEqual({ available: false })
+    const r = await get('/simulator/tabs')
+    expect(r.status).toBe(404)
+    expect(r.json.error).toMatch(/not available/)
+  })
+
+  it("lists only the caller's worktree tabs and refuses other worktrees' tabs", async () => {
+    const list = await get('/simulator/tabs')
+    expect(list.json.tabs).toEqual([{ id: SIM_TAB, udid: 'UDID-1', deviceName: 'iPhone', status: 'streaming' }])
+    const cross = await get(`/simulator/screenshot?tabId=${OTHER_SIM_TAB}`)
+    expect(cross.status).toBe(403)
+    expect(cross.json.error).toMatch(/cross-worktree/)
+    expect((await get('/simulator/screenshot?tabId=nope')).status).toBe(404)
+  })
+
+  it('returns the frame as JPEG with its pixel size', async () => {
+    const r = await get(`/simulator/screenshot?tabId=${SIM_TAB}`)
+    expect(r.status).toBe(200)
+    expect(r.json).toMatchObject({ data: '/9j/', mimeType: 'image/jpeg', width: 460, height: 1000 })
+  })
+
+  it('fails clearly when there is no picture to work from', async () => {
+    simFrame = null
+    const r = await call('POST', '/simulator/tap', { tabId: SIM_TAB, x: 1, y: 1 })
+    expect(r.status).toBe(500)
+    expect(r.json.error).toMatch(/no picture/)
+    expect(simTouches).toEqual([])
+  })
+
+  it('maps screenshot pixels to normalized coordinates for a tap, clamped to the screen', async () => {
+    await call('POST', '/simulator/tap', { tabId: SIM_TAB, x: 230, y: 250 })
+    expect(simTouches).toEqual([
+      ['down', 0.5, 0.25],
+      ['up', 0.5, 0.25]
+    ])
+    simTouches.length = 0
+    await call('POST', '/simulator/tap', { tabId: SIM_TAB, x: -10, y: 5000 })
+    expect(simTouches[0]).toEqual(['down', 0, 1])
+    expect((await call('POST', '/simulator/tap', { tabId: SIM_TAB, x: 'a', y: 1 })).status).toBe(400)
+  })
+
+  it('swipes from start to end with moves no closer than the helper gap', async () => {
+    await call('POST', '/simulator/swipe', { tabId: SIM_TAB, fromX: 230, fromY: 900, toX: 230, toY: 100, durationMs: 100 })
+    expect(simTouches[0]).toEqual(['down', 0.5, 0.9])
+    expect(simTouches.at(-1)).toEqual(['up', 0.5, 0.1])
+    const moves = simTouches.filter((t) => t[0] === 'move')
+    expect(moves).toHaveLength(5) // 100ms / 20ms
+    expect(moves.at(-1)?.[2]).toBeCloseTo(0.1)
+  })
+
+  it('validates button names', async () => {
+    expect((await call('POST', '/simulator/button', { tabId: SIM_TAB, button: 'home' })).status).toBe(200)
+    expect((await call('POST', '/simulator/button', { tabId: SIM_TAB, button: 'selfDestruct' })).status).toBe(400)
+    expect(simButtons).toEqual(['home'])
   })
 })
